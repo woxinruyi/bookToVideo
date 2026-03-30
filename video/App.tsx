@@ -1,6 +1,45 @@
+/**
+ * @fileoverview 应用主入口组件 - 路由配置与全局状态管理
+ * @module App
+ * @author AI Director Team
+ * 
+ * @description
+ * 本文件是应用的根组件，负责：
+ * 1. 全局路由配置 (Dashboard → Project → EpisodeWorkspace)
+ * 2. API Key 全局状态管理
+ * 3. 错误处理与引导流程控制
+ * 
+ * @flow
+ * 
+ * 应用启动流程:
+ * ```
+ * App
+ * └── AppRoutes
+ *     ├── 初始化: 加载API Key, 检查引导
+ *     ├── 路由匹配
+ *     │   ├── "/" → Dashboard (项目列表)
+ *     │   ├── "/project/:id" → ProjectOverview (剧集管理)
+ *     │   ├── "/project/:id/characters" → CharacterLibrary (角色库)
+ *     │   └── "/project/:id/episode/:epId" → EpisodeWorkspace (工作区)
+ *     └── EpisodeWorkspace
+ *         ├── 加载剧集数据 (loadEpisode)
+ *         ├── 初始化日志回调
+ *         ├── 自动保存机制 (防抖1秒)
+ *         └── 渲染当前Stage (script/assets/director/export/prompts)
+ * ```
+ * 
+ * @dependencies
+ * - react-router-dom: 路由管理
+ * - ProjectContext: 项目状态全局共享
+ * - storageService: 数据持久化
+ * - useMobileDetect: 移动端适配
+ */
+
 import React, { useState, useEffect, useRef } from 'react';
 import { Routes, Route, useNavigate, useParams } from 'react-router-dom';
 import Sidebar from './components/Sidebar';
+import MobileNav from './components/MobileNav';
+import { useMobileDetect } from './hooks/useMobileDetect';
 import StageScript from './components/StageScript';
 import StageAssets from './components/StageAssets';
 import StageDirector from './components/StageDirector';
@@ -23,11 +62,29 @@ import { checkCharacterSync, checkSceneSync, checkPropSync } from './services/ch
 import AssetSyncBanner from './components/CharacterLibrary/AssetSyncBanner';
 import logoImg from './logo.png';
 
+// ============================================
+// 工具函数
+// ============================================
+
+/**
+ * 检查九宫格是否正在生成中
+ * @param {string} status - 九宫格状态
+ * @returns {boolean} 是否正在生成
+ */
 const isNineGridGenerating = (status?: string): boolean =>
   status === 'generating_panels' ||
   status === 'generating_image' ||
   status === 'generating';
 
+/**
+ * 清理进行中的生成状态
+ * 
+ * 页面刷新或异常退出时，将所有标记为 'generating' 的状态改为 'failed'，
+ * 避免状态不一致。
+ * 
+ * @param {ProjectState} episode - 当前剧集状态
+ * @returns {ProjectState} 清理后的状态
+ */
 const clearInFlightGenerationStates = (episode: ProjectState): ProjectState => {
   const scriptData = episode.scriptData
     ? {
@@ -74,23 +131,25 @@ const clearInFlightGenerationStates = (episode: ProjectState): ProjectState => {
   };
 };
 
-function MobileWarning() {
-  return (
-    <div className="h-screen bg-[var(--bg-base)] flex items-center justify-center p-6">
-      <div className="max-w-md text-center space-y-6">
-        <img src={logoImg} alt="Logo" className="w-20 h-20 mx-auto mb-4" />
-        <h1 className="text-2xl font-bold text-[var(--text-primary)] mb-2">AI Anime Generator</h1>
-        <div className="bg-[var(--bg-primary)] border border-[var(--border-primary)] rounded-xl p-8">
-          <p className="text-[var(--text-tertiary)] text-base leading-relaxed mb-4">为了获得最佳体验，请使用 PC 端浏览器访问。</p>
-          <p className="text-[var(--text-muted)] text-sm">本应用需要较大的屏幕空间和桌面级浏览器环境才能正常运行。</p>
-        </div>
-      </div>
-    </div>
-  );
-}
+// ============================================
+// EpisodeWorkspace - 剧集创作工作区
+// ============================================
 
+/**
+ * 剧集工作区组件
+ * 
+ * 核心功能：
+ * 1. 剧集数据加载与自动保存
+ * 2. 多阶段导航 (script → assets → director → export → prompts)
+ * 3. 资产同步检查 (characters/scenes/props)
+ * 4. 生成任务状态管理
+ * 
+ * @component EpisodeWorkspace
+ * @returns {React.ReactElement} 工作区界面
+ */
 function EpisodeWorkspace() {
   const { episodeId } = useParams<{ episodeId: string }>();
+  const isMobile = useMobileDetect();
   const navigate = useNavigate();
   const { showAlert } = useAlert();
   const {
@@ -111,12 +170,18 @@ function EpisodeWorkspace() {
   const saveTimeoutRef = useRef<any>(null);
   const hideStatusTimeoutRef = useRef<any>(null);
 
+  // ============================================
+  // Effect 1: 加载剧集数据
+  // ============================================
   useEffect(() => {
     if (!episodeId) return;
     loadEpisode(episodeId).then(ep => setCurrentEpisode(ep)).catch(() => navigate('/'));
     return () => setCurrentEpisode(null);
   }, [episodeId]);
 
+  // ============================================
+  // Effect 2: 设置日志回调
+  // ============================================
   useEffect(() => {
     if (currentEpisode) {
       setLogCallback((log) => {
@@ -131,6 +196,9 @@ function EpisodeWorkspace() {
     return () => clearLogCallback();
   }, [currentEpisode?.id]);
 
+  // ============================================
+  // Effect 3: 自动保存 (防抖1秒)
+  // ============================================
   useEffect(() => {
     if (!currentEpisode) return;
     setSaveStatus('unsaved');
@@ -148,6 +216,9 @@ function EpisodeWorkspace() {
     return () => { if (saveTimeoutRef.current) clearTimeout(saveTimeoutRef.current); };
   }, [currentEpisode]);
 
+  // ============================================
+  // Effect 4: 保存状态提示控制
+  // ============================================
   useEffect(() => {
     if (saveStatus === 'saved') {
       if (hideStatusTimeoutRef.current) clearTimeout(hideStatusTimeoutRef.current);
@@ -159,6 +230,9 @@ function EpisodeWorkspace() {
     return () => { if (hideStatusTimeoutRef.current) clearTimeout(hideStatusTimeoutRef.current); };
   }, [saveStatus]);
 
+  // ============================================
+  // Effect 5: 项目标题自动同步
+  // ============================================
   useEffect(() => {
     if (!project || !currentEpisode) return;
     if (currentEpisode.episodeNumber !== 1) return;
@@ -179,10 +253,16 @@ function EpisodeWorkspace() {
     updateSeriesProject({ title: candidateTitle });
   }, [project, currentEpisode, updateSeriesProject]);
 
+  // ============================================
+  // 处理函数: 更新剧集
+  // ============================================
   const handleUpdateProject = (updates: Partial<ProjectState> | ((prev: ProjectState) => ProjectState)) => {
     updateEpisode(updates);
   };
 
+  // ============================================
+  // 处理函数: 切换工作阶段
+  // ============================================
   const setStage = (stage: 'script' | 'assets' | 'director' | 'export' | 'prompts') => {
     if (isGenerating) {
       showAlert('当前正在执行生成任务，切换页面会导致生成数据丢失。\n\n确定要离开当前页面吗？', {
@@ -216,6 +296,9 @@ function EpisodeWorkspace() {
     navigate(`/project/${currentEpisode?.projectId || ''}`);
   };
 
+  // ============================================
+  // 渲染: 加载中
+  // ============================================
   if (!currentEpisode) {
     return <div className="h-screen flex items-center justify-center text-[var(--text-muted)]">加载中...</div>;
   }
@@ -246,19 +329,21 @@ function EpisodeWorkspace() {
   const episodeLabel = project ? `${project.title} / ${displayEpisodeTitle}` : displayEpisodeTitle;
 
   return (
-    <div className="flex h-screen bg-[var(--bg-secondary)] font-sans text-[var(--text-secondary)] selection:bg-[var(--accent-bg)]">
-      <Sidebar
-        currentStage={currentEpisode.stage}
-        setStage={setStage}
-        onExit={handleExit}
-        projectName={episodeLabel}
-        onShowOnboarding={() => { resetOnboarding(); setShowOnboarding(true); }}
-        onShowModelConfig={() => setShowModelConfig(true)}
-        isNavigationLocked={isGenerating}
-        episodeInfo={project ? { projectId: project.id, projectTitle: project.title, episodeTitle: displayEpisodeTitle } : undefined}
-        onGoToProject={project ? () => navigate(`/project/${project.id}`) : undefined}
-      />
-      <main className="ml-72 flex-1 h-screen overflow-hidden relative">
+    <div className={`flex h-screen bg-[var(--bg-secondary)] font-sans text-[var(--text-secondary)] selection:bg-[var(--accent-bg)] ${isMobile ? 'app-container-mobile' : ''}`}>
+      {!isMobile && (
+        <Sidebar
+          currentStage={currentEpisode.stage}
+          setStage={setStage}
+          onExit={handleExit}
+          projectName={episodeLabel}
+          onShowOnboarding={() => { resetOnboarding(); setShowOnboarding(true); }}
+          onShowModelConfig={() => setShowModelConfig(true)}
+          isNavigationLocked={isGenerating}
+          episodeInfo={project ? { projectId: project.id, projectTitle: project.title, episodeTitle: displayEpisodeTitle } : undefined}
+          onGoToProject={project ? () => navigate(`/project/${project.id}`) : undefined}
+        />
+      )}
+      <main className={`flex-1 h-screen overflow-hidden relative ${isMobile ? 'main-content-mobile workspace-mobile' : 'ml-72'}`}>
         {project && currentEpisode && (() => {
           const { outdatedRefs: outdatedCharacters } = checkCharacterSync(currentEpisode, project);
           const { outdatedRefs: outdatedScenes } = checkSceneSync(currentEpisode, project);
@@ -296,10 +381,28 @@ function EpisodeWorkspace() {
       </main>
       {showOnboarding && <Onboarding onComplete={() => setShowOnboarding(false)} onQuickStart={() => setShowOnboarding(false)} currentApiKey="" onSaveApiKey={() => {}} />}
       <ModelConfigModal isOpen={showModelConfig} onClose={() => setShowModelConfig(false)} />
+      {isMobile && <MobileNav />}
     </div>
   );
 }
 
+// ============================================
+// AppRoutes - 路由配置
+// ============================================
+
+/**
+ * 应用路由组件
+ * 
+ * 路由表:
+ * - /                 → Dashboard (项目列表)
+ * - /project/:id      → ProjectOverview (剧集管理)
+ * - /project/:id/characters → CharacterLibrary (角色库)
+ * - /project/:id/episode/:epId → EpisodeWorkspace (创作工作区)
+ * - /account          → NewApiConsole (账户中心)
+ * 
+ * @component AppRoutes
+ * @returns {React.ReactElement} 路由界面
+ */
 function AppRoutes() {
   const navigate = useNavigate();
   const [showOnboarding, setShowOnboarding] = useState(false);
@@ -369,17 +472,16 @@ function AppRoutes() {
   );
 }
 
+// ============================================
+// App - 根组件
+// ============================================
+
+/**
+ * 应用根组件
+ * @component App
+ * @returns {React.ReactElement} 应用界面
+ */
 function App() {
-  const [isMobile, setIsMobile] = useState(false);
-
-  useEffect(() => {
-    const check = () => setIsMobile(/Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent) || window.innerWidth < 1024);
-    check();
-    window.addEventListener('resize', check);
-    return () => window.removeEventListener('resize', check);
-  }, []);
-
-  if (isMobile) return <MobileWarning />;
   return <AppRoutes />;
 }
 

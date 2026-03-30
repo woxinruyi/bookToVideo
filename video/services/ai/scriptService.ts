@@ -1,6 +1,50 @@
 /**
- * 剧本处理服务
- * 包含剧本解析、分镜生成、续写、改写等功能
+ * @fileoverview 剧本处理服务 - 剧本解析、分镜生成、续写、改写
+ * @module services/ai/scriptService
+ * @author AI Director Team
+ * 
+ * @description
+ * 提供剧本全流程AI处理能力：
+ * 1. 剧本解析 (Agent 1: Script Structuring) - 原始文本→结构化剧本数据
+ * 2. 视觉增强 (Agent 2: Visual Prompt Enrichment) - 生成角色/场景/道具视觉提示词
+ * 3. 分镜生成 (Agent 3: Shot List Generation) - 剧本段落→分镜列表
+ * 4. 剧本续写 (Continuation) - 基于已有剧本生成后续内容
+ * 5. 剧本改写 (Rewrite) - 优化剧本表达
+ * 6. 质量评估 - 分镜质量检查与评分
+ * 
+ * @flow
+ * 
+ * 剧本解析流程:
+ * ```
+ * parseScriptToData(rawText)
+ *     ├── parseScriptStructure(rawText)    - Agent 1: 结构化解析
+ *     │   ├── 调用 chatCompletion(prompt)   - 提取角色/场景/道具/段落
+ *     │   ├── parseJsonWithRecovery()       - 解析JSON响应
+ *     │   └── normalizeStructure()           - 规范化数据结构
+ *     └── enrichScriptDataVisuals(data)     - Agent 2: 视觉增强
+ *         ├── generateArtDirection()         - 生成美术指导文档
+ *         ├── generateAllCharacterPrompts()  - 批量生成角色提示词
+ *         └── executeInConcurrentBatches()   - 并发生成场景/道具提示词
+ * ```
+ * 
+ * 分镜生成流程:
+ * ```
+ * generateShotListFromParagraphs(paragraphs)
+ *     ├── 构建并发批次任务
+ *     ├── 为每个段落调用 chatCompletion() - 生成分镜
+ *     ├── parseJsonWithRecovery()          - 解析分镜JSON
+ *     ├── remapIds()                       - 映射角色/场景/道具ID
+ *     ├── assessScriptStageShotQuality()   - 质量评估
+ *     └── normalizeShotKeyframes()         - 规范化关键帧
+ * ```
+ * 
+ * @dependencies
+ * - apiCore: AI API核心服务
+ * - visualService: 视觉提示词生成
+ * - promptTemplateService: 提示词模板
+ * 
+ * @external
+ * - OpenAI API /v1/chat/completions
  */
 
 import {
@@ -46,9 +90,14 @@ export { setScriptLogCallback, clearScriptLogCallback, logScriptProgress } from 
 // 剧本解析
 // ============================================
 
+// ============================================
+// 剧本解析 - Agent 1: Script Structuring
+// ============================================
+
 /**
- * Agent 1: Script Structuring
- * 解析原始文本为结构化剧本数据（不包含视觉提示词生成）
+ * 预设视觉风格类型
+ * 
+ * @typedef {('anime'|'2d-animation'|'3d-animation'|'cyberpunk'|'oil-painting'|'live-action')} PresetVisualStyleKey
  */
 type PresetVisualStyleKey =
   | 'anime'
@@ -58,6 +107,7 @@ type PresetVisualStyleKey =
   | 'oil-painting'
   | 'live-action';
 
+/** 预设视觉风格集合 */
 const PRESET_VISUAL_STYLE_SET = new Set<PresetVisualStyleKey>([
   'anime',
   '2d-animation',
@@ -67,6 +117,7 @@ const PRESET_VISUAL_STYLE_SET = new Set<PresetVisualStyleKey>([
   'live-action',
 ]);
 
+/** 预设视觉风格标签映射 */
 const PRESET_VISUAL_STYLE_LABELS: Record<PresetVisualStyleKey, string> = {
   'anime': 'Anime',
   '2d-animation': '2D Animation',
@@ -76,6 +127,17 @@ const PRESET_VISUAL_STYLE_LABELS: Record<PresetVisualStyleKey, string> = {
   'live-action': 'Live Action',
 };
 
+/**
+ * 标准化视觉风格键名
+ * 
+ * 将各种变体风格名称映射到标准预设。
+ * 
+ * @param {string} raw - 原始风格名称
+ * @returns {PresetVisualStyleKey | 'custom'} 标准化后的键名
+ * @example
+ * normalizeStyleKey('2d') // → '2d-animation'
+ * normalizeStyleKey('3D CGI') // → '3d-animation'
+ */
 const normalizeStyleKey = (raw: string): PresetVisualStyleKey | 'custom' => {
   const normalized = String(raw || '')
     .trim()
@@ -100,6 +162,14 @@ const normalizeStyleKey = (raw: string): PresetVisualStyleKey | 'custom' => {
   return 'custom';
 };
 
+/**
+ * 将聊天消息内容转换为纯文本
+ * 
+ * 处理字符串或数组格式的消息内容。
+ * 
+ * @param {unknown} content - 消息内容
+ * @returns {string} 纯文本
+ */
 const toChatMessageText = (content: unknown): string => {
   if (typeof content === 'string') {
     return content.trim();
@@ -132,6 +202,15 @@ const normalizeImageInput = (image: string): string => {
   return `data:image/png;base64,${clean}`;
 };
 
+/**
+ * 清理和精简风格提示词
+ * 
+ * 去除质量词、相机词、场景词，保留纯风格描述。
+ * 限制长度：中文≤32字符，英文≤72字符。
+ * 
+ * @param {string} raw - 原始风格提示词
+ * @returns {string} 精简后的提示词
+ */
 const sanitizeStylePrompt = (raw: string): string => {
   const fallback = String(raw || '').replace(/\s+/g, ' ').trim();
   if (!fallback) return '';
@@ -174,6 +253,21 @@ const sanitizeStylePrompt = (raw: string): string => {
   return value || fallback;
 };
 
+// ============================================
+// 并发批次控制
+// ============================================
+
+/**
+ * 并发批次选项接口
+ * 
+ * @interface ConcurrentBatchOptions
+ * @property {number} concurrency - 并发数
+ * @property {number} [batchGapMs] - 批次间间隔(毫秒)
+ * @property {number} [taskStaggerMs] - 任务间交错间隔(毫秒)
+ * @property {(ms: number) => Promise<void>} wait - 等待函数
+ * @property {() => void} [beforeEachBatch] - 批次开始前回调
+ * @property {() => void} [beforeEachTask] - 任务开始前回调
+ */
 type ConcurrentBatchOptions = {
   concurrency: number;
   batchGapMs?: number;
@@ -183,6 +277,18 @@ type ConcurrentBatchOptions = {
   beforeEachTask?: () => void;
 };
 
+/**
+ * 在并发批次中执行多个任务
+ * 
+ * 控制并发数，批次间和任务间添加延迟，避免API限流。
+ * 
+ * @template T - 输入项类型
+ * @template R - 结果类型
+ * @param {T[]} items - 任务项列表
+ * @param {(item: T, index: number) => Promise<R>} worker - 任务执行函数
+ * @param {ConcurrentBatchOptions} options - 选项
+ * @returns {Promise<R[]>} 所有任务结果
+ */
 const executeInConcurrentBatches = async <T, R>(
   items: T[],
   worker: (item: T, index: number) => Promise<R>,
@@ -226,13 +332,39 @@ const executeInConcurrentBatches = async <T, R>(
   return results;
 };
 
+// ============================================
+// 视觉风格常量与接口
+// ============================================
+
+/** 视觉提示词并发生成数 */
 const VISUAL_PROMPT_CONCURRENCY = 3;
+
+/** 视觉提示词批次间隔(毫秒) */
 const VISUAL_PROMPT_BATCH_GAP_MS = 350;
+
+/** 视觉提示词任务交错间隔(毫秒) */
 const VISUAL_PROMPT_TASK_STAGGER_MS = 150;
+
+/** 分镜场景并发生成数 */
 const SHOT_SCENE_CONCURRENCY = 2;
+
+/** 分镜场景批次间隔(毫秒) */
 const SHOT_SCENE_BATCH_GAP_MS = 450;
+
+/** 分镜场景任务交错间隔(毫秒) */
 const SHOT_SCENE_TASK_STAGGER_MS = 200;
 
+/**
+ * 视觉风格推断结果接口
+ * 
+ * @interface VisualStyleInferenceResult
+ * @property {string} stylePrompt - 风格提示词
+ * @property {PresetVisualStyleKey | 'custom'} [styleKeySuggestion] - 建议的风格键名
+ * @property {string} styleLabel - 风格标签
+ * @property {number} [confidence] - 置信度 (0-1)
+ * @property {string} [reason] - 推理原因
+ * @property {string} [rawResponse] - 原始响应文本
+ */
 export interface VisualStyleInferenceResult {
   stylePrompt: string;
   styleKeySuggestion?: PresetVisualStyleKey | 'custom';
@@ -243,8 +375,23 @@ export interface VisualStyleInferenceResult {
 }
 
 /**
- * Infer visual style from a reference image using OpenAI-compatible multimodal chat format.
- * This sends request in `/v1/chat/completions` with `image_url`.
+ * 从参考图片推断视觉风格
+ * 
+ * 使用 OpenAI 兼容的多模态聊天格式分析图片风格。
+ * 返回精简的风格提示词和预设分类建议。
+ * 
+ * @param {string} imageDataOrUrl - 图片数据(base64)或URL
+ * @param {string} [model='gpt-5.2'] - 使用的模型
+ * @param {string} [language='Chinese'] - 返回语言
+ * @param {AbortSignal} [abortSignal] - 中止信号
+ * @returns {Promise<VisualStyleInferenceResult>} 风格推断结果
+ * @throws {Error} 请求失败或超时
+ * 
+ * @example
+ * ```ts
+ * const result = await inferVisualStyleFromImage('data:image/png;base64,...');
+ * console.log(result.stylePrompt, result.styleLabel);
+ * ```
  */
 export const inferVisualStyleFromImage = async (
   imageDataOrUrl: string,
@@ -392,6 +539,19 @@ export const inferVisualStyleFromImage = async (
   }
 };
 
+/**
+ * 解析剧本结构
+ * 
+ * Agent 1: 将原始剧本文本解析为结构化数据。
+ * 提取标题、类型、角色、场景、道具、故事段落。
+ * 
+ * @param {string} rawText - 原始剧本文本
+ * @param {string} [language='中文'] - 剧本语言
+ * @param {string} [model='gpt-5.2'] - 解析使用的模型
+ * @param {AbortSignal} [abortSignal] - 中止信号
+ * @returns {Promise<ScriptData>} 结构化剧本数据
+ * @throws {Error} 解析失败或中止
+ */
 export const parseScriptStructure = async (
   rawText: string,
   language: string = '中文',
@@ -582,8 +742,19 @@ export const parseScriptStructure = async (
 };
 
 /**
- * Agent 2: Visual Prompt Enrichment
- * 基于结构化剧本生成美术指导、角色/场景/道具视觉提示词
+ * 增强剧本数据的视觉提示词
+ * 
+ * Agent 2: 为角色、场景、道具生成视觉提示词。
+ * 支持仅生成缺失的提示词，或全部重新生成。
+ * 
+ * @param {ScriptData} scriptData - 剧本数据
+ * @param {string} [model='gpt-5.2'] - 使用的模型
+ * @param {string} [visualStyle='3d-animation'] - 视觉风格
+ * @param {string} [language='中文'] - 语言
+ * @param {Object} [options] - 选项
+ * @param {boolean} [options.onlyMissing] - 仅生成缺失的提示词
+ * @param {AbortSignal} [options.abortSignal] - 中止信号
+ * @returns {Promise<ScriptData>} 增强后的剧本数据
  */
 export const enrichScriptDataVisuals = async (
   scriptData: ScriptData,
@@ -826,8 +997,17 @@ export const enrichScriptDataVisuals = async (
 };
 
 /**
- * Agent 1 & 2: Script Structuring & Breakdown
- * 解析原始文本并完成视觉提示词增强
+ * 剧本解析和视觉增强组合函数
+ * 
+ * 组合 Agent 1 + Agent 2，从原始文本生成完整剧本数据。
+ * 自动记录渲染日志。
+ * 
+ * @param {string} rawText - 原始剧本文本
+ * @param {string} [language='中文'] - 剧本语言
+ * @param {string} [model='gpt-5.2'] - 使用的模型
+ * @param {string} [visualStyle='3d-animation'] - 视觉风格
+ * @returns {Promise<ScriptData>} 完整剧本数据
+ * @throws {Error} 解析失败
  */
 export const parseScriptToData = async (
   rawText: string,
@@ -869,9 +1049,20 @@ export const parseScriptToData = async (
 };
 
 // ============================================
-// 分镜生成
+// 分镜生成 - Agent 3: Shot List Generation
 // ============================================
 
+/**
+ * 生成分镜列表选项接口
+ * 
+ * @interface GenerateShotListOptions
+ * @property {AbortSignal} [abortSignal] - 中止信号
+ * @property {ScriptData} [previousScriptData] - 之前的剧本数据(用于复用)
+ * @property {Shot[]} [previousShots] - 之前的分镜列表(用于复用)
+ * @property {boolean} [reuseUnchangedScenes] - 是否复用未更改场景
+ * @property {boolean} [enableQualityCheck] - 是否启用质量检查
+ * @property {PromptTemplateConfig} [promptTemplates] - 提示词模板配置
+ */
 interface GenerateShotListOptions {
   abortSignal?: AbortSignal;
   previousScriptData?: ScriptData | null;

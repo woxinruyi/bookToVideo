@@ -1,11 +1,37 @@
 /**
- * Parse user-facing duration strings into seconds.
- * Supported examples:
- * - 90
- * - 90s / 90sec / 90seconds / 90秒
- * - 3m / 3min / 3minutes / 3分钟
- * - 1m30s / 1min30sec
- * - 02:30 (mm:ss)
+ * @fileoverview 时长解析工具 - 用户输入时长字符串转秒数
+ * @module services/durationParser
+ * @author AI Director Team
+ * 
+ * @description
+ * 解析用户友好的时长字符串为秒数，支持多种格式：
+ * - 纯数字: 90 (默认秒)
+ * - 秒单位: 90s, 90sec, 90seconds, 90秒
+ * - 分钟单位: 3m, 3min, 3minutes, 3分钟
+ * - 组合格式: 1m30s, 1min30sec
+ * - 时分格式: 02:30 (mm:ss)
+ * 
+ * @examples
+ * ```typescript
+ * parseDurationToSeconds('90')      // 90
+ * parseDurationToSeconds('90s')     // 90
+ * parseDurationToSeconds('3m')      // 180
+ * parseDurationToSeconds('1m30s')    // 90
+ * parseDurationToSeconds('02:30')    // 150
+ * parseDurationToSeconds('1.5m')     // 90
+ * ```
+ * 
+ * @returns {number|null} 解析成功返回秒数，失败返回null
+ */
+
+/**
+ * 解析时长字符串为秒数
+ * 
+ * 支持多种输入格式，自动识别单位并转换为秒。
+ * 中文单位支持：小时、分钟、秒钟、秒
+ * 
+ * @param {string|number|null|undefined} input - 时长输入
+ * @returns {number|null} 秒数或null（解析失败）
  */
 export const parseDurationToSeconds = (
   input: string | number | null | undefined

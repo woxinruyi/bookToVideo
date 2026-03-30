@@ -1,26 +1,94 @@
 import { ScriptData, SeriesProject, Character, Scene, Prop, Shot, EpisodeCharacterRef, EpisodeSceneRef, EpisodePropRef } from '../types';
 
+/**
+ * @fileoverview 资产匹配服务 - AI资产与资产库智能匹配
+ * @module services/assetMatchService
+ * @author AI Director Team
+ * 
+ * @description
+ * 实现AI生成的角色/场景/道具与资产库的智能匹配：
+ * 1. 名称相似度计算 - 基于Jaccard系数和Dice系数
+ * 2. 多维度匹配 - 考虑时间、氛围、类别等元数据
+ * 3. 智能评分 - 综合图片、版本、提示词等因素
+ * 4. 资产复用 - 自动映射ID并建立引用关系
+ * 5. 分镜重映射 - 更新分镜中的资产引用
+ * 
+ * @matchingAlgorithm
+ * 
+ * 名称相似度计算：
+ * ```
+ * nameSimilarity(a, b) = jaccard(tokens) * 0.55 + dice(bigrams) * 0.45 + containsBoost
+ * ```
+ * 
+ * 匹配评分组成：
+ * ```
+ * totalScore = baseScore + bonusImage + bonusVersion + bonusPrompt + extra
+ * ```
+ * 
+ * @thresholds
+ * - 2字以下名称：minScore = 0.95
+ * - 4字以下名称：minScore = 0.72
+ * - 其他名称：minScore = 0.50
+ * 
+ * @dependencies
+ * - types: ScriptData, Character, Scene, Prop, Shot等类型定义
+ */
+
+/**
+ * 资产匹配项
+ * 
+ * @template T - 资产类型
+ */
 export interface AssetMatchItem<T> {
+  /** AI生成的资产 */
   aiAsset: T;
+  /** 资产库中匹配的资产 */
   libraryAsset: T | null;
+  /** 是否复用 */
   reuse: boolean;
 }
 
+/**
+ * 资产匹配结果
+ */
 export interface AssetMatchResult {
+  /** 角色匹配列表 */
   characters: AssetMatchItem<Character>[];
+  /** 场景匹配列表 */
   scenes: AssetMatchItem<Scene>[];
+  /** 道具匹配列表 */
   props: AssetMatchItem<Prop>[];
+  /** 是否有任何匹配 */
   hasAnyMatch: boolean;
 }
 
+/**
+ * 应用匹配结果后的返回类型
+ */
 export interface ApplyResult {
+  /** 更新后的剧本数据 */
   scriptData: ScriptData;
+  /** 更新后的分镜列表 */
   shots: Shot[];
+  /** 角色引用关系 */
   characterRefs: EpisodeCharacterRef[];
+  /** 场景引用关系 */
   sceneRefs: EpisodeSceneRef[];
+  /** 道具引用关系 */
   propRefs: EpisodePropRef[];
 }
 
+/**
+ * 规范化字符串 - 用于匹配比较
+ * 
+ * 1. 转小写
+ * 2. 替换标点为空格
+ * 3. 去除特殊字符
+ * 4. 合并连续空格
+ * 
+ * @param {string} s - 原始字符串
+ * @returns {string} 规范化后的字符串
+ */
 function normalize(s: string): string {
   return String(s || '')
     .toLowerCase()
@@ -30,6 +98,15 @@ function normalize(s: string): string {
     .trim();
 }
 
+/**
+ * 分词函数 - 支持中英文混合分词
+ * 
+ * - 英文：按空格分词
+ * - 中文：按字符+双字gram分词
+ * 
+ * @param {string} s - 输入字符串
+ * @returns {string[]} 分词结果数组
+ */
 function tokenize(s: string): string[] {
   const normalized = normalize(s);
   if (!normalized) return [];
@@ -45,6 +122,15 @@ function tokenize(s: string): string[] {
   return Array.from(tokens);
 }
 
+/**
+ * Jaccard相似度计算
+ * 
+ * 计算两个token集合的交集与并集之比。
+ * 
+ * @param {string[]} tokensA - 第一个token数组
+ * @param {string[]} tokensB - 第二个token数组
+ * @returns {number} 相似度 (0-1)
+ */
 function jaccard(tokensA: string[], tokensB: string[]): number {
   if (tokensA.length === 0 || tokensB.length === 0) return 0;
   const setB = new Set(tokensB);
@@ -56,6 +142,15 @@ function jaccard(tokensA: string[], tokensB: string[]): number {
   return union === 0 ? 0 : intersection / union;
 }
 
+/**
+ * Dice系数计算（基于bigram）
+ * 
+ * 用于计算两个字符串的字符级相似度。
+ * 
+ * @param {string} a - 第一个字符串
+ * @param {string} b - 第二个字符串
+ * @returns {number} Dice系数 (0-1)
+ */
 function diceByBigram(a: string, b: string): number {
   const s1 = normalize(a).replace(/\s+/g, '');
   const s2 = normalize(b).replace(/\s+/g, '');
@@ -81,6 +176,15 @@ function diceByBigram(a: string, b: string): number {
   return (2 * intersection) / ((s1.length - 1) + (s2.length - 1));
 }
 
+/**
+ * 名称相似度计算
+ * 
+ * 综合Jaccard系数和Dice系数计算名称相似度。
+ * 
+ * @param {string} a - 第一个名称
+ * @param {string} b - 第二个名称
+ * @returns {number} 相似度 (0-1)
+ */
 function nameSimilarity(a: string, b: string): number {
   const na = normalize(a);
   const nb = normalize(b);
@@ -93,11 +197,38 @@ function nameSimilarity(a: string, b: string): number {
   return Math.min(1, tokenScore * 0.55 + bigramScore * 0.45 + containsBoost);
 }
 
+/**
+ * 获取资产参考图
+ * 
+ * 兼容旧数据：旧数据可能在imageUrl字段存储预览图。
+ * 
+ * @param {Object} asset - 资产对象
+ * @returns {string|undefined} 图片URL或undefined
+ */
 function getAssetImage(asset: { referenceImage?: string } & Record<string, any>): string | undefined {
   // Backward compatibility: older data may keep preview image in imageUrl.
   return asset.referenceImage || asset.imageUrl;
 }
 
+/**
+ * 基于名称选择最佳匹配项
+ * 
+ * 综合评分策略：
+ * - 基础分：名称相似度
+ * - 图片加分：有参考图+0.04
+ * - 版本加分：版本号*0.004（上限10）
+ * - 提示词加分：提示词长度/6000（上限240字符）
+ * - 额外加分：由调用方提供
+ * 
+ * @template T - 资产类型
+ * @param {T[]} items - 候选资产列表
+ * @param {(item: T) => string} getName - 获取名称函数
+ * @param {string} targetName - 目标名称
+ * @param {Object} [options] - 选项
+ * @param {number} [options.minScore] - 最小相似度阈值
+ * @param {(item: T) => number} [options.extraScore] - 额外评分函数
+ * @returns {T|null} 最佳匹配项或null
+ */
 function pickBestByName<T extends { version?: number; referenceImage?: string } & Record<string, any>>(
   items: T[],
   getName: (item: T) => string,
@@ -138,10 +269,24 @@ function pickBestByName<T extends { version?: number; referenceImage?: string } 
   return best;
 }
 
+/**
+ * 角色匹配 - 基于名称相似度
+ * 
+ * @param {Character} aiChar - AI生成的角色
+ * @param {Character[]} library - 资产库角色列表
+ * @returns {Character|null} 匹配的角色或null
+ */
 function pickBestCharacterMatch(aiChar: Character, library: Character[]): Character | null {
   return pickBestByName(library, lib => lib.name, aiChar.name, { minScore: 0.5 });
 }
 
+/**
+ * 场景匹配 - 基于名称+时间+氛围
+ * 
+ * @param {Scene} aiScene - AI生成的场景
+ * @param {Scene[]} library - 资产库场景列表
+ * @returns {Scene|null} 匹配的场景或null
+ */
 function pickBestSceneMatch(aiScene: Scene, library: Scene[]): Scene | null {
   const aiTime = normalize(aiScene.time || '');
   const aiAtmosphere = normalize(aiScene.atmosphere || '');
@@ -161,6 +306,13 @@ function pickBestSceneMatch(aiScene: Scene, library: Scene[]): Scene | null {
   );
 }
 
+/**
+ * 道具匹配 - 基于名称+类别+描述
+ * 
+ * @param {Prop} aiProp - AI生成的道具
+ * @param {Prop[]} library - 资产库道具列表
+ * @returns {Prop|null} 匹配的道具或null
+ */
 function pickBestPropMatch(aiProp: Prop, library: Prop[]): Prop | null {
   const aiCategory = normalize(aiProp.category || '');
   const aiDescription = String(aiProp.description || '');
@@ -182,6 +334,15 @@ function pickBestPropMatch(aiProp: Prop, library: Prop[]): Prop | null {
   );
 }
 
+/**
+ * 查找资产匹配
+ * 
+ * 将AI生成的角色/场景/道具与资产库进行智能匹配。
+ * 
+ * @param {ScriptData} scriptData - 剧本数据
+ * @param {SeriesProject} project - 系列项目（含资产库）
+ * @returns {AssetMatchResult} 匹配结果
+ */
 export function findAssetMatches(scriptData: ScriptData, project: SeriesProject): AssetMatchResult {
   const characters: AssetMatchItem<Character>[] = scriptData.characters.map(aiChar => {
     const match = pickBestCharacterMatch(aiChar, project.characterLibrary);
@@ -206,6 +367,19 @@ export function findAssetMatches(scriptData: ScriptData, project: SeriesProject)
   return { characters, scenes, props, hasAnyMatch };
 }
 
+/**
+ * 应用资产匹配结果
+ * 
+ * 1. 合并AI资产和资产库资产
+ * 2. 建立资产引用关系
+ * 3. 重映射分镜中的资产ID
+ * 4. 去重引用关系
+ * 
+ * @param {ScriptData} scriptData - 原始剧本数据
+ * @param {Shot[]} shots - 原始分镜列表
+ * @param {AssetMatchResult} matches - 匹配结果
+ * @returns {ApplyResult} 应用后的完整结果
+ */
 export function applyAssetMatches(
   scriptData: ScriptData,
   shots: Shot[],

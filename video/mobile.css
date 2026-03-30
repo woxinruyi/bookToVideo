@@ -1,0 +1,31 @@
+/* Base styles for mobile adaptation */
+
+/* Apply these styles when the screen width is 1024px or less */
+@media (max-width: 1024px) {
+
+    /* Hide the PC sidebar */
+    .pc-sidebar {
+        display: none;
+    }
+
+    /* Adjust the main content area to take up the full width */
+    .main-content-mobile {
+        margin-left: 0 !important;
+        width: 100%;
+    }
+
+    /* Ensure the app container takes up the full screen */
+    .app-container-mobile {
+        display: flex;
+        flex-direction: column;
+        height: 100vh;
+    }
+
+    /* Main content should be scrollable */
+    .workspace-mobile {
+        flex-grow: 1;
+        overflow-y: auto;
+        padding-bottom: 60px; /* Space for the bottom nav */
+    }
+
+}

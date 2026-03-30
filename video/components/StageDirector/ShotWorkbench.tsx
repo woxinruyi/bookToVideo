@@ -38,6 +38,7 @@ import {
   STORYBOARD_GRID_LAYOUTS,
   resolveStoryboardGridLayout,
 } from './constants';
+import { useMobileDetect } from '../../hooks/useMobileDetect';
 
 interface ShotWorkbenchProps {
   shot: Shot;
@@ -134,6 +135,7 @@ const ShotWorkbench: React.FC<ShotWorkbenchProps> = ({
   onSelectNineGridPanel,
   onShowNineGrid,
 }) => {
+  const { isMobile } = useMobileDetect();
   const scene = findSceneByIdCompat(scriptData?.scenes, shot.sceneId);
   const activeCharacters = scriptData?.characters.filter((c) => shot.characters.includes(c.id)) || [];
   const availableCharacters = scriptData?.characters.filter((c) => !shot.characters.includes(c.id)) || [];
@@ -452,39 +454,43 @@ const ShotWorkbench: React.FC<ShotWorkbenchProps> = ({
   };
 
   return (
-    <div className="w-[500px] bg-[var(--bg-deep)] flex flex-col h-full shadow-2xl animate-in slide-in-from-right-10 duration-300 relative z-20">
-      <div className="h-16 px-6 border-b border-[var(--border-primary)] flex items-center justify-between bg-[var(--bg-surface)] shrink-0">
+    <div className={`${isMobile ? 'w-full' : 'w-[500px]'} bg-[var(--bg-deep)] flex flex-col h-full shadow-2xl animate-in slide-in-from-right-10 duration-300 relative z-20`}>
+      <div className={`border-b border-[var(--border-primary)] flex items-center justify-between bg-[var(--bg-surface)] shrink-0 ${isMobile ? 'h-14 px-3' : 'h-16 px-6'}`}>
         <div className="flex items-center gap-3 min-w-0 flex-1 mr-2">
           <span className="min-w-[3rem] h-8 px-2 bg-[var(--accent-bg)] text-[var(--accent-text)] rounded-lg flex items-center justify-center font-bold font-mono text-[11px] whitespace-nowrap border border-[var(--accent-border)] shrink-0">
             {getShotDisplayNumber()}
           </span>
           <div className="min-w-0 flex-1">
             <h3 className="text-[var(--text-primary)] font-bold text-sm">镜头详情</h3>
-            <p className="text-[10px] text-[var(--text-tertiary)] uppercase tracking-widest truncate" title={shot.cameraMovement}>
-              {shot.cameraMovement}
-            </p>
+            {!isMobile && (
+              <p className="text-[10px] text-[var(--text-tertiary)] uppercase tracking-widest truncate" title={shot.cameraMovement}>
+                {shot.cameraMovement}
+              </p>
+            )}
           </div>
         </div>
 
         <div className="flex items-center gap-1">
-          <div className="flex items-center rounded-md border border-[var(--border-primary)] bg-[var(--bg-base)]/40 mr-2">
-            <button
-              type="button"
-              className={`px-2 py-1 text-[10px] font-medium ${!isAdvancedMode ? 'text-[var(--text-primary)] bg-[var(--bg-hover)]' : 'text-[var(--text-tertiary)]'}`}
-              onClick={() => setIsAdvancedMode(false)}
-              title="仅显示核心流程，降低复杂度"
-            >
-              新手
-            </button>
-            <button
-              type="button"
-              className={`px-2 py-1 text-[10px] font-medium ${isAdvancedMode ? 'text-[var(--text-primary)] bg-[var(--bg-hover)]' : 'text-[var(--text-tertiary)]'}`}
-              onClick={() => setIsAdvancedMode(true)}
-              title="显示网格分镜和拆镜等高级工具"
-            >
-              高级
-            </button>
-          </div>
+          {!isMobile && (
+            <div className="flex items-center rounded-md border border-[var(--border-primary)] bg-[var(--bg-base)]/40 mr-2">
+              <button
+                type="button"
+                className={`px-2 py-1 text-[10px] font-medium ${!isAdvancedMode ? 'text-[var(--text-primary)] bg-[var(--bg-hover)]' : 'text-[var(--text-tertiary)]'}`}
+                onClick={() => setIsAdvancedMode(false)}
+                title="仅显示核心流程，降低复杂度"
+              >
+                新手
+              </button>
+              <button
+                type="button"
+                className={`px-2 py-1 text-[10px] font-medium ${isAdvancedMode ? 'text-[var(--text-primary)] bg-[var(--bg-hover)]' : 'text-[var(--text-tertiary)]'}`}
+                onClick={() => setIsAdvancedMode(true)}
+                title="显示网格分镜和拆镜等高级工具"
+              >
+                高级
+              </button>
+            </div>
+          )}
           <button
             onClick={onPrevious}
             disabled={shotIndex === 0}

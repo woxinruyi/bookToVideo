@@ -1,6 +1,48 @@
 /**
- * 视觉资产生成服务
- * 包含美术指导文档生成、角色/场景视觉提示词生成、图像生成
+ * @fileoverview 视觉资产生成服务 - Agent 2 视觉增强核心
+ * @module services/ai/visualService
+ * @author AI Director Team
+ * 
+ * @description
+ * 提供视觉资产的AI生成和增强服务：
+ * 1. 美术指导文档生成 (Art Direction) - 建立项目视觉风格基准
+ * 2. 角色视觉提示词生成 - 包括视觉提示词和负向提示词
+ * 3. 场景视觉提示词生成 - 根据美术指导生成场景描述
+ * 4. 道具视觉提示词生成 - 道具的视觉描述
+ * 5. 批量角色提示词生成 - 支持并发批量生成
+ * 6. 图像生成 - 调用AI API生成图像
+ * 7. 提示词压缩 - 优化超长提示词
+ * 8. 角色九宫格生成 - 多角度角色描述
+ * 
+ * @flow
+ * 
+ * 美术指导文档生成流程:
+ * ```
+ * generateArtDirection(title, genre, characters, scenes, visualStyle)
+ *     ├── 构建系统提示词 (包含项目信息)
+ *     ├── chatCompletion() - AI生成美术指导JSON
+ *     ├── parseJsonWithRecovery() - 解析JSON响应
+ *     └── 返回 ArtDirection 对象
+ * ```
+ * 
+ * 角色提示词生成流程:
+ * ```
+ * generateCharacterPrompts(character, genre, model, visualStyle, language, artDirection)
+ *     ├── resolveModel() - 解析实际使用的模型
+ *     ├── 构建角色提示词 (含美术指导约束)
+ *     ├── chatCompletion() - AI生成提示词
+ *     └── 返回 { visualPrompt, negativePrompt }
+ * ```
+ * 
+ * @dependencies
+ * - apiCore: AI API核心服务
+ * - promptConstants: 风格提示词常量
+ * - promptCompressionService: 提示词压缩
+ * - imageModelUtils: 图像模型工具
+ * 
+ * @external
+ * - OpenAI/Gemini API: 视觉提示词生成
+ * - Image Generation API: 图像生成
  */
 
 import { Character, Scene, Prop, AspectRatio, ArtDirection, CharacterTurnaroundPanel } from "../../types";
@@ -34,8 +76,28 @@ import {
 // ============================================
 
 /**
- * 生成全局美术指导文档（Art Direction Brief）
- * 在生成任何角色/场景提示词之前调用，为整个项目建立统一的视觉风格基准。
+ * 生成全局美术指导文档 (Art Direction Brief)
+ * 
+ * Agent 2 核心功能：在生成任何角色/场景提示词之前调用，
+ * 为整个项目建立统一的视觉风格基准。
+ * 
+ * 生成的文档将注入到所有后续视觉提示词中，确保：
+ * - 色彩方案统一
+ * - 角色设计风格一致
+ * - 光影处理方式统一
+ * - 材质/质感风格统一
+ * 
+ * @param {string} title - 项目标题
+ * @param {string} genre - 剧本类型/题材
+ * @param {string} logline - 一句话剧情简介
+ * @param {Object[]} characters - 角色基本信息数组
+ * @param {Object[]} scenes - 场景基本信息数组
+ * @param {string} visualStyle - 视觉风格预设
+ * @param {string} [language='中文'] - 输出语言
+ * @param {string} [model='gpt-5.2'] - 使用的AI模型
+ * @param {AbortSignal} [abortSignal] - 中止信号
+ * @returns {Promise<ArtDirection>} 美术指导文档
+ * @throws {Error} 生成失败或中止
  */
 export const generateArtDirection = async (
   title: string,
@@ -153,7 +215,19 @@ Output ONLY valid JSON with this exact structure:
 // ============================================
 
 /**
- * 批量生成所有角色的视觉提示词（Batch-Aware Generation）
+ * 批量生成所有角色的视觉提示词 (Batch-Aware Generation)
+ * 
+ * Agent 2 批量处理优化：一次性为所有角色生成提示词，
+ * 通过美术指导约束确保所有角色风格统一且视觉可区分。
+ * 
+ * @param {Character[]} characters - 角色数组
+ * @param {ArtDirection} artDirection - 美术指导文档
+ * @param {string} genre - 剧本类型
+ * @param {string} visualStyle - 视觉风格
+ * @param {string} [language='中文'] - 输出语言
+ * @param {string} [model='gpt-5.2'] - AI模型
+ * @param {AbortSignal} [abortSignal] - 中止信号
+ * @returns {Promise<{visualPrompt: string; negativePrompt: string}[]>} 各角色的提示词数组
  */
 export const generateAllCharacterPrompts = async (
   characters: Character[],
@@ -288,7 +362,19 @@ Output ONLY the JSON, no explanations.`;
 // ============================================
 
 /**
- * 生成角色或场景的视觉提示词
+ * 生成单个角色/场景/道具的视觉提示词
+ * 
+ * 根据美术指导文档生成符合项目整体风格的视觉描述。
+ * 
+ * @param {'character'|'scene'|'prop'} type - 资产类型
+ * @param {Character|Scene|Prop} data - 资产数据
+ * @param {string} genre - 剧本类型
+ * @param {string} [model='gpt-5.2'] - AI模型
+ * @param {string} [visualStyle='live-action'] - 视觉风格
+ * @param {string} [language='中文'] - 输出语言
+ * @param {ArtDirection} [artDirection] - 美术指导文档
+ * @param {AbortSignal} [abortSignal] - 中止信号
+ * @returns {Promise<{visualPrompt: string; negativePrompt: string}>} 正负向提示词
  */
 export const generateVisualPrompts = async (
   type: 'character' | 'scene' | 'prop',
@@ -434,13 +520,20 @@ Output ONLY the visual prompt text, no explanations.`;
 // 图像生成
 // ============================================
 
-/**
- * 生成图像
- * 使用图像生成API，支持参考图像确保角色和场景一致性
- */
+/** 参考图类型 */
 type ReferencePackType = 'shot' | 'character' | 'scene' | 'prop' | 'shape';
+
+/** 图像模型路由家族 */
 type ImageModelRoutingFamily = 'nano-banana' | 'generic';
 
+/**
+ * 解析图像模型路由家族
+ * 
+ * 根据模型ID/名称识别是否为 Nano Banana 系列。
+ * 
+ * @param {any} model - 模型定义
+ * @returns {ImageModelRoutingFamily} 路由家族类型
+ */
 const resolveImageModelRoutingFamily = (model: any): ImageModelRoutingFamily => {
   const identity = `${model?.id || ''} ${model?.apiModel || ''} ${model?.name || ''}`.toLowerCase();
   const isNanoBanana =
@@ -505,6 +598,13 @@ const buildImageRoutingPrefix = (
 - Then apply the textual action and camera intent.`;
 };
 
+/**
+ * 构建图像生成错误
+ * 
+ * @param {number} status - HTTP状态码
+ * @param {string} [backendMessage] - 后端错误信息
+ * @returns {Error} 格式化后的错误对象
+ */
 const buildImageApiError = (status: number, backendMessage?: string): Error => {
   const detail = backendMessage?.trim();
   const withDetail = (message: string): string => (detail ? `${message}（接口信息：${detail}）` : message);
@@ -525,16 +625,35 @@ const buildImageApiError = (status: number, backendMessage?: string): Error => {
   return err;
 };
 
+/** 图像提示词最大字符数 */
 const MAX_IMAGE_PROMPT_CHARS = 5000;
+/** 图像提示词软目标字符数 */
 const IMAGE_PROMPT_SOFT_TARGET_CHARS = 4700;
+/** 负向提示词最大条目数 */
 const MAX_NEGATIVE_PROMPT_TERMS = 64;
+/** 每请求最大参考图数量 */
 const MAX_REFERENCE_IMAGES_PER_REQUEST = 5;
+/** OpenAI图像质量 */
 const OPENAI_IMAGE_QUALITY = 'medium';
+/** OpenAI图像输出格式 */
 const OPENAI_IMAGE_OUTPUT_FORMAT = 'png';
+/** OpenAI图像压缩率 */
 const OPENAI_IMAGE_OUTPUT_COMPRESSION = 100;
 
+/**
+ * 规范化参考图值
+ */
 const normalizeReferenceImageValue = (input?: string): string => String(input || '').trim();
 
+/**
+ * 构建受限制的参考图列表
+ * 
+ * 去重并限制参考图数量，优先保留连续性参考图。
+ * 
+ * @param {string[]} referenceImages - 参考图数组
+ * @param {string} [continuityReferenceImage] - 连续性参考图
+ * @returns {Object} 处理后的参考图信息
+ */
 const buildBoundedReferenceImages = (
   referenceImages: string[],
   continuityReferenceImage?: string
@@ -811,6 +930,27 @@ const extractImageFromOpenAiResponse = (response: any): string | null => {
   return null;
 };
 
+/**
+ * 生成图像
+ * 
+ * 核心图像生成函数，支持：
+ * - 参考图像（角色一致性、场景一致性）
+ * - 变体生成（服装变化等）
+ * - 提示词压缩（超长时自动优化）
+ * - 多模型支持（OpenAI/Gemini）
+ * 
+ * @param {string} prompt - 图像提示词
+ * @param {string[]} [referenceImages=[]] - 参考图像数组（base64）
+ * @param {AspectRatio} [aspectRatio='16:9'] - 横竖屏比例
+ * @param {boolean} [isVariation=false] - 是否为变体生成
+ * @param {boolean} [hasTurnaround=false] - 是否包含九宫格参考
+ * @param {string} [negativePrompt=''] - 负向提示词
+ * @param {Object} [options] - 可选配置
+ * @param {string} [options.continuityReferenceImage] - 连续性参考图
+ * @param {ReferencePackType} [options.referencePackType] - 参考图类型
+ * @returns {Promise<string>} 生成的图像Data URL
+ * @throws {Error} 生成失败时抛出
+ */
 export const generateImage = async (
   prompt: string,
   referenceImages: string[] = [],
@@ -1202,8 +1342,11 @@ NEGATIVE PROMPT (strictly avoid): ${compactNegativePrompt}`;
 // ============================================
 
 /**
- * 角色九宫格造型设计 - 默认视角布局
- * 覆盖常用的拍摄角度，确保角色从各方向都有参考
+ * 解析九宫格推荐横竖屏比例
+ * 
+ * 优先使用 1:1，回退到模型支持的其他比例。
+ * 
+ * @returns {AspectRatio} 推荐比例
  */
 const resolveTurnaroundAspectRatio = (): AspectRatio => {
   const preferredOrder: AspectRatio[] = ['1:1', '16:9', '9:16'];
@@ -1225,6 +1368,11 @@ const resolveTurnaroundAspectRatio = (): AspectRatio => {
   return '1:1';
 };
 
+/**
+ * 角色九宫格布局配置
+ * 
+ * 9个标准视角面板布局定义。
+ */
 export const CHARACTER_TURNAROUND_LAYOUT = {
   panelCount: 9,
   defaultPanels: [
@@ -1249,7 +1397,18 @@ export const CHARACTER_TURNAROUND_LAYOUT = {
 
 /**
  * 生成角色九宫格造型描述（AI拆分9个视角）
- * 根据角色信息和视觉提示词，生成9个不同视角的详细描述
+ * 
+ * 根据角色信息和视觉提示词，生成9个不同视角的详细描述。
+ * 用于后续生成九宫格参考图。
+ * 
+ * @param {Character} character - 角色数据
+ * @param {string} visualStyle - 视觉风格
+ * @param {ArtDirection} [artDirection] - 美术指导文档
+ * @param {string} [language='中文'] - 输出语言
+ * @param {string} [model='gpt-5.2'] - AI模型
+ * @param {AbortSignal} [abortSignal] - 中止信号
+ * @returns {Promise<CharacterTurnaroundPanel[]>} 9个面板的描述数组
+ * @throws {Error} 生成失败时抛出
  */
 export const generateCharacterTurnaroundPanels = async (
   character: Character,
@@ -1391,7 +1550,16 @@ Rewrite and output JSON again with these strict rules:
 
 /**
  * 生成角色九宫格造型图片
- * 将9个视角描述合成为一张3x3九宫格图片
+ * 
+ * 将9个视角描述合成为一张3x3九宫格参考图。
+ * 
+ * @param {Character} character - 角色数据
+ * @param {CharacterTurnaroundPanel[]} panels - 9个面板的描述
+ * @param {string} visualStyle - 视觉风格
+ * @param {string} [referenceImage] - 角色参考图
+ * @param {ArtDirection} [artDirection] - 美术指导文档
+ * @returns {Promise<string>} 九宫格图片Data URL
+ * @throws {Error} 生成失败时抛出
  */
 export const generateCharacterTurnaroundImage = async (
   character: Character,

@@ -1,8 +1,53 @@
+/**
+ * @fileoverview 提示词模板服务 - 分镜生成模板管理
+ * @module services/promptTemplateService
+ * @author AI Director Team
+ * 
+ * @description
+ * 提供可配置的提示词模板系统，用于剧本分镜生成。
+ * 包含：
+ * 1. 默认分镜生成模板 (storyboard.shotGeneration)
+ * 2. 用户自定义模板覆盖机制
+ * 3. 模板变量替换系统
+ * 
+ * @templateVariables
+ * - {lang}: 输出语言
+ * - {stylePrompt}: 风格提示词
+ * - {visualStyle}: 视觉风格
+ * - {sceneIndex}: 场景序号
+ * - {sceneId}: 场景ID
+ * - {sceneLocation}: 场景地点
+ * - {sceneTime}: 场景时间
+ * - {sceneAtmosphere}: 场景氛围
+ * - {sceneAction}: 场景动作描述
+ * - {actionSource}: 动作来源
+ * - {genre}: 剧本类型
+ * - {targetDuration}: 目标时长
+ * - {targetSeconds}: 目标秒数
+ * - {activeVideoModel}: 当前视频模型
+ * - {shotDurationSeconds}: 单镜头时长基准
+ * - {totalShotsNeeded}: 总镜头数预算
+ * - {shotsPerScene}: 本场景镜头数
+ * - {charactersJson}: 角色数据JSON
+ * - {propsJson}: 道具数据JSON
+ * - {artDirectionBlock}: 美术指导区块
+ * - {cameraMovementReference}: 运镜参考列表
+ * 
+ * @dependencies
+ * - types: PromptTemplateConfig, PromptTemplateOverrides
+ */
+
 import type {
   PromptTemplateConfig,
   PromptTemplateOverrides,
 } from '../types';
 
+/**
+ * 运镜方式参考列表
+ * 
+ * 提供专业的摄影机运动术语参考，供AI生成分镜时选择使用。
+ * 包含中英文对照，便于理解和应用。
+ */
 const CAMERA_MOVEMENT_REFERENCE = `- Horizontal Left Shot (向左平移) - Camera moves left
 - Horizontal Right Shot (向右平移) - Camera moves right
 - Pan Left Shot (平行向左扫视) - Pan left
@@ -33,6 +78,11 @@ const CAMERA_MOVEMENT_REFERENCE = `- Horizontal Left Shot (向左平移) - Camer
 - Canted Shot (斜视镜头) - Dutch angle
 - Cinematic Dolly Zoom (电影式变焦推轨) - Vertigo effect`;
 
+/**
+ * 默认提示词模板配置
+ * 
+ * 包含分镜生成所需的完整提示词模板，可通过用户覆盖进行自定义。
+ */
 export const DEFAULT_PROMPT_TEMPLATE_CONFIG: PromptTemplateConfig = {
   storyboard: {
     shotGeneration: `Act as a professional cinematographer. Generate a detailed shot list (Camera blocking) for Scene {sceneIndex}.
@@ -697,8 +747,16 @@ The video must start from the start frame composition and progress naturally to 
   },
 };
 
+/**
+ * 提示词模板类别类型
+ */
 export type PromptTemplateCategory = keyof PromptTemplateConfig;
 
+/**
+ * 提示词模板路径类型
+ * 
+ * 支持的所有模板路径，用于精确访问和覆盖特定模板。
+ */
 export type PromptTemplatePath =
   | 'storyboard.shotGeneration'
   | 'storyboard.shotRepair'
@@ -732,6 +790,11 @@ export type PromptTemplatePath =
   | 'video.endFrameConstraintNote'
   | 'video.ignoredEndFrameNote';
 
+/**
+ * 提示词模板字段定义接口
+ * 
+ * 描述每个可配置模板字段的元信息。
+ */
 export interface PromptTemplateFieldDefinition {
   path: PromptTemplatePath;
   category: PromptTemplateCategory;
@@ -740,6 +803,11 @@ export interface PromptTemplateFieldDefinition {
   placeholders: string[];
 }
 
+/**
+ * 提示词模板字段定义列表
+ * 
+ * 所有可配置模板字段的完整定义，包含标题、描述和可用变量。
+ */
 export const PROMPT_TEMPLATE_FIELD_DEFINITIONS: PromptTemplateFieldDefinition[] = [
   {
     path: 'storyboard.shotGeneration',
@@ -1055,6 +1123,14 @@ const sanitizeSection = <T extends Record<string, string>>(
   return Object.keys(sanitized).length > 0 ? sanitized : undefined;
 };
 
+/**
+ * 净化提示词模板覆盖配置
+ * 
+ * 移除无效的覆盖值，确保返回的配置只包含有效字符串值。
+ * 
+ * @param {PromptTemplateOverrides} [overrides] - 用户覆盖配置
+ * @returns {PromptTemplateOverrides|undefined} 净化后的配置或undefined
+ */
 export const sanitizePromptTemplateOverrides = (
   overrides?: PromptTemplateOverrides | null
 ): PromptTemplateOverrides | undefined => {
@@ -1074,6 +1150,14 @@ export const sanitizePromptTemplateOverrides = (
   return Object.keys(normalized).length > 0 ? normalized : undefined;
 };
 
+/**
+ * 解析提示词模板配置
+ * 
+ * 合并默认配置与用户覆盖配置，生成最终使用的配置。
+ * 
+ * @param {PromptTemplateOverrides} [overrides] - 用户覆盖配置
+ * @returns {PromptTemplateConfig} 合并后的完整配置
+ */
 export const resolvePromptTemplateConfig = (
   overrides?: PromptTemplateOverrides | null
 ): PromptTemplateConfig => {
@@ -1105,6 +1189,13 @@ const splitPromptTemplatePath = (
   return [category, key];
 };
 
+/**
+ * 根据路径获取提示词模板值
+ * 
+ * @param {PromptTemplateConfig} config - 配置对象
+ * @param {PromptTemplatePath} path - 模板路径
+ * @returns {string} 模板值或空字符串
+ */
 export const getPromptTemplateValueByPath = (
   config: PromptTemplateConfig,
   path: PromptTemplatePath
@@ -1114,10 +1205,23 @@ export const getPromptTemplateValueByPath = (
   return section[key] || '';
 };
 
+/**
+ * 获取默认提示词模板值
+ * 
+ * @param {PromptTemplatePath} path - 模板路径
+ * @returns {string} 默认模板值
+ */
 export const getDefaultPromptTemplateValue = (path: PromptTemplatePath): string => {
   return getPromptTemplateValueByPath(DEFAULT_PROMPT_TEMPLATE_CONFIG, path);
 };
 
+/**
+ * 检查指定路径是否有用户覆盖
+ * 
+ * @param {PromptTemplateOverrides} [overrides] - 用户覆盖配置
+ * @param {PromptTemplatePath} path - 模板路径
+ * @returns {boolean} 是否有覆盖
+ */
 export const hasPromptTemplateOverride = (
   overrides: PromptTemplateOverrides | undefined,
   path: PromptTemplatePath
@@ -1128,6 +1232,14 @@ export const hasPromptTemplateOverride = (
   return typeof (normalized[category] as Record<string, string> | undefined)?.[key] === 'string';
 };
 
+/**
+ * 设置提示词模板覆盖值
+ * 
+ * @param {PromptTemplateOverrides} [overrides] - 现有覆盖配置
+ * @param {PromptTemplatePath} path - 模板路径
+ * @param {string} value - 覆盖值
+ * @returns {PromptTemplateOverrides} 更新后的覆盖配置
+ */
 export const setPromptTemplateOverride = (
   overrides: PromptTemplateOverrides | undefined,
   path: PromptTemplatePath,
@@ -1146,6 +1258,13 @@ export const setPromptTemplateOverride = (
   return sanitizePromptTemplateOverrides(next) || {};
 };
 
+/**
+ * 移除提示词模板覆盖值
+ * 
+ * @param {PromptTemplateOverrides} [overrides] - 现有覆盖配置
+ * @param {PromptTemplatePath} path - 模板路径
+ * @returns {PromptTemplateOverrides|undefined} 更新后的覆盖配置
+ */
 export const removePromptTemplateOverride = (
   overrides: PromptTemplateOverrides | undefined,
   path: PromptTemplatePath
@@ -1170,6 +1289,15 @@ export const removePromptTemplateOverride = (
   return sanitizePromptTemplateOverrides(next);
 };
 
+/**
+ * 搜索提示词模板字段
+ * 
+ * 根据关键词搜索匹配的模板字段定义。
+ * 
+ * @param {PromptTemplateConfig} config - 配置对象
+ * @param {string} query - 搜索关键词
+ * @returns {PromptTemplateFieldDefinition[]} 匹配的字段定义数组
+ */
 export const searchPromptTemplateFields = (
   config: PromptTemplateConfig,
   query: string
@@ -1189,6 +1317,12 @@ export const searchPromptTemplateFields = (
   });
 };
 
+/**
+ * 获取提示词模板类别显示标签
+ * 
+ * @param {PromptTemplateCategory} category - 类别
+ * @returns {string} 中文显示标签
+ */
 export const getPromptTemplateCategoryLabel = (category: PromptTemplateCategory): string => {
   switch (category) {
     case 'storyboard':
@@ -1204,6 +1338,17 @@ export const getPromptTemplateCategoryLabel = (category: PromptTemplateCategory)
   }
 };
 
+/**
+ * 渲染提示词模板
+ * 
+ * 将模板中的变量占位符替换为实际值。
+ * 
+ * @param {string} template - 模板字符串
+ * @param {Record<string, string|number|undefined|null>} variables - 变量映射
+ * @returns {string} 渲染后的字符串
+ * @example
+ * renderPromptTemplate('Hello {name}!', { name: 'World' }) // 'Hello World!'
+ */
 export const renderPromptTemplate = (
   template: string,
   variables: Record<string, string | number | undefined | null>
@@ -1217,6 +1362,15 @@ export const renderPromptTemplate = (
   });
 };
 
+/**
+ * 带回退的模板值获取
+ * 
+ * 当候选值为空时返回回退值。
+ * 
+ * @param {string} [candidate] - 候选值
+ * @param {string} fallback - 回退值
+ * @returns {string} 有效值
+ */
 export const withTemplateFallback = (
   candidate: string | undefined | null,
   fallback: string
@@ -1225,4 +1379,9 @@ export const withTemplateFallback = (
   return value.trim().length > 0 ? value : fallback;
 };
 
+/**
+ * 获取分镜运镜参考列表
+ * 
+ * @returns {string} 运镜参考文本
+ */
 export const getStoryboardCameraMovementReference = (): string => CAMERA_MOVEMENT_REFERENCE;

@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { ChevronLeft, Plus, Users, Film, Trash2, Edit2, Check, X, Loader2, FolderOpen, ChevronRight, MapPin, Package, Database } from 'lucide-react';
 import { useProjectContext } from '../contexts/ProjectContext';
 import { useAlert } from './GlobalAlert';
+import { useMobileDetect } from '../hooks/useMobileDetect';
 import { exportSeriesProjectData } from '../services/storageService';
 import {
   useBackupTransfer,
@@ -13,6 +14,7 @@ import {
 const ProjectOverview: React.FC = () => {
   const navigate = useNavigate();
   const { showAlert } = useAlert();
+  const { isMobile } = useMobileDetect();
   const { project, loading, allSeries, allEpisodes, createSeries, createEpisode, removeSeries, removeEpisode, updateProject, getEpisodesForSeries } = useProjectContext();
 
   const [editingTitle, setEditingTitle] = useState(false);

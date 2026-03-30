@@ -4,6 +4,7 @@ import OptionSelector from './OptionSelector';
 import { DURATION_OPTIONS, LANGUAGE_OPTIONS, VISUAL_STYLE_OPTIONS, STYLES } from './constants';
 import ModelSelector from '../ModelSelector';
 import { parseDurationToSeconds } from '../../services/durationParser';
+import { useMobileDetect } from '../../hooks/useMobileDetect';
 
 interface Props {
   title: string;
@@ -77,6 +78,7 @@ const ConfigPanel: React.FC<Props> = ({
   canCancelAnalyze,
   onCancelAnalyze
 }) => {
+  const { isMobile } = useMobileDetect();
   const rawDurationValue = duration === 'custom' ? customDurationInput : duration;
   const parsedDurationSeconds = parseDurationToSeconds(rawDurationValue);
   const hasDurationInput = rawDurationValue.trim().length > 0;
@@ -97,15 +99,15 @@ const ConfigPanel: React.FC<Props> = ({
   };
 
   return (
-    <div className="w-96 border-r border-[var(--border-primary)] flex flex-col bg-[var(--bg-primary)]">
-      <div className="h-14 px-5 border-b border-[var(--border-primary)] flex items-center justify-between shrink-0">
-        <h2 className="text-sm font-bold text-[var(--text-primary)] tracking-wide flex items-center gap-2">
-          <BookOpen className="w-4 h-4 text-[var(--text-tertiary)]" />
+    <div className={`${isMobile ? 'w-full' : 'w-96'} ${isMobile ? 'border-b' : 'border-r'} border-[var(--border-primary)] flex flex-col bg-[var(--bg-primary)]`}>
+      <div className={`${isMobile ? 'h-12 px-4' : 'h-14 px-5'} border-b border-[var(--border-primary)] flex items-center justify-between shrink-0`}>
+        <h2 className={`font-bold text-[var(--text-primary)] tracking-wide flex items-center gap-2 ${isMobile ? 'text-xs' : 'text-sm'}`}>
+          <BookOpen className={`text-[var(--text-tertiary)] ${isMobile ? 'w-3.5 h-3.5' : 'w-4 h-4'}`} />
           项目配置
         </h2>
       </div>
 
-      <div className="flex-1 overflow-y-auto px-6 py-6 space-y-6">
+      <div className={`flex-1 overflow-y-auto space-y-6 ${isMobile ? 'px-4 py-4' : 'px-6 py-6'}`}>
         <div className="space-y-2">
           <label className={STYLES.label}>项目标题</label>
           <input

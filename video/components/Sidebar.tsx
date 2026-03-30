@@ -1,7 +1,33 @@
+/**
+ * @fileoverview Sidebar 组件 - 侧边导航
+ * @module components/Sidebar
+ * @author AI Director Team
+ * 
+ * @description
+ * 项目编辑页面的侧边导航，提供：
+ * 1. 五阶段导航（剧本/资产/导演/导出/提示词）
+ * 2. 主题切换（亮色/暗色）
+ * 3. 返回按钮（支持剧集模式）
+ * 4. 帮助链接（用户手册、官网等）
+ * 5. 移动端适配（汉堡菜单）
+ * 
+ * @navigationStages
+ * - script: 剧本编辑
+ * - assets: 资产管理
+ * - director: 分镜导演
+ * - export: 视频导出
+ * - prompts: 提示词高级设置
+ * 
+ * @dependencies
+ * - useTheme: 主题管理
+ * - useMobileDetect: 移动端检测
+ */
+
 import React from 'react';
-import { FileText, Users, Clapperboard, Film, ChevronLeft, ListTree, HelpCircle, Cpu, Sun, Moon, Loader2, FolderOpen, BookOpen, Globe, Palette, User } from 'lucide-react';
+import { FileText, Users, Clapperboard, Film, ChevronLeft, ListTree, HelpCircle, Cpu, Sun, Moon, Loader2, FolderOpen, BookOpen, Globe, Palette, User, Menu, X } from 'lucide-react';
 import logoImg from '../logo.png';
 import { useTheme } from '../contexts/ThemeContext';
+import { useMobileDetect } from '../hooks/useMobileDetect';
 import { USER_MANUAL_URL, OFFICIAL_WEBSITE_URL, CREATIVE_HOME_URL, COPYRIGHT_TEXT } from '../constants/links';
 
 interface SidebarProps {
@@ -18,16 +44,20 @@ interface SidebarProps {
 
 const Sidebar: React.FC<SidebarProps> = ({ currentStage, setStage, onExit, projectName, onShowOnboarding, onShowModelConfig, isNavigationLocked, episodeInfo, onGoToProject }) => {
   const { theme, toggleTheme } = useTheme();
+  const { isMobile } = useMobileDetect();
+  const [mobileMenuOpen, setMobileMenuOpen] = React.useState(false);
   const navItems = [
-    { id: 'script', label: '剧本与故事', icon: FileText, sub: '阶段 01' },
-    { id: 'assets', label: '角色与场景', icon: Users, sub: '阶段 02' },
-    { id: 'director', label: '导演工作台', icon: Clapperboard, sub: '阶段 03' },
-    { id: 'export', label: '成片与导出', icon: Film, sub: '阶段 04' },
-    { id: 'prompts', label: '提示词管理', icon: ListTree, sub: '高级' },
+    { id: 'script', label: '剧本', icon: FileText, sub: '01' },
+    { id: 'assets', label: '资产', icon: Users, sub: '02' },
+    { id: 'director', label: '导演', icon: Clapperboard, sub: '03' },
+    { id: 'export', label: '导出', icon: Film, sub: '04' },
+    { id: 'prompts', label: '提示词', icon: ListTree, sub: '高级' },
   ];
 
   return (
-    <aside className="w-72 bg-[var(--bg-base)] border-r border-[var(--border-primary)] h-screen fixed left-0 top-0 flex flex-col z-50 select-none">
+    <>
+      {/* Desktop Sidebar */}
+      <aside className={`w-72 bg-[var(--bg-base)] border-r border-[var(--border-primary)] h-screen fixed left-0 top-0 flex flex-col z-50 select-none ${isMobile ? 'hidden' : ''}`}>
       <div className="p-6 border-b border-[var(--border-subtle)]">
         <a href="https://yiweiwangluo.online/" target="_blank" rel="noopener noreferrer" className="flex items-center gap-3 mb-6 group cursor-pointer">
           <img src={logoImg} alt="Logo" className="w-8 h-8 flex-shrink-0 transition-transform group-hover:scale-110" />
@@ -154,6 +184,34 @@ const Sidebar: React.FC<SidebarProps> = ({ currentStage, setStage, onExit, proje
         </div>
       </div>
     </aside>
+
+    {/* Mobile Bottom Navigation */}
+    {isMobile && (
+      <nav className="fixed bottom-0 left-0 right-0 bg-[var(--bg-base)] border-t border-[var(--border-primary)] z-50 flex items-center justify-around px-2 py-2">
+        {navItems.slice(0, 4).map((item) => {
+          const isActive = currentStage === item.id;
+          const isLocked = isNavigationLocked && !isActive;
+          return (
+            <button
+              key={item.id}
+              onClick={() => !isLocked && setStage(item.id as any)}
+              disabled={isLocked}
+              className={`flex flex-col items-center gap-1 px-3 py-2 rounded-lg transition-colors ${
+                isActive 
+                  ? 'text-[var(--accent-text)] bg-[var(--accent-bg)]' 
+                  : isLocked 
+                    ? 'text-[var(--text-muted)] opacity-50'
+                    : 'text-[var(--text-tertiary)]'
+              }`}
+            >
+              <item.icon className="w-5 h-5" />
+              <span className="text-[10px] font-medium">{item.label}</span>
+            </button>
+          );
+        })}
+      </nav>
+    )}
+  </>
   );
 };
 

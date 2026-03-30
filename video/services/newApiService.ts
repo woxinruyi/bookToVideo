@@ -1,10 +1,50 @@
+/**
+ * @fileoverview New API 账户服务 - 充值、订阅和令牌管理
+ * @module services/newApiService
+ * @author AI Director Team
+ * 
+ * @description
+ * 提供 New API 系统的客户端服务：
+ * 1. 用户认证 - 登录/注册/验证码/2FA
+ * 2. 充值支付 - Stripe/Creem/Epay 多渠道
+ * 3. 订阅管理 - 订阅计划查询和支付
+ * 4. 令牌管理 - API Token CRUD 操作
+ * 5. 使用日志 - 查询和统计
+ * 6. 任务查询 - AI 任务状态追踪
+ * 
+ * @features
+ * - 会话持久化到 localStorage
+ * - 端点配置从环境变量读取
+ * - 统一的错误处理和响应包装
+ * 
+ * @storageKeys
+ * - 动漫创作_new_api_endpoint: 端点配置
+ * - 动漫创作_new_api_session: 会话信息
+ */
+
+/** 默认 New API 端点 */
 const DEFAULT_NEW_API_ENDPOINT = String(import.meta.env.VITE_NEW_API_ENDPOINT ?? 'https://aiyiwei.vip').trim() || 'https://aiyiwei.vip';
 
+/** localStorage 端点配置键 */
 const NEW_API_ENDPOINT_STORAGE_KEY = '动漫创作_new_api_endpoint';
+
+/** localStorage 会话存储键 */
 const NEW_API_SESSION_STORAGE_KEY = '动漫创作_new_api_session';
 
+/**
+ * 规范化端点 URL
+ * 
+ * @param {string} endpoint - 原始端点
+ * @returns {string} 规范化后的端点（去除尾部斜杠）
+ */
 const normalizeEndpoint = (endpoint: string): string => String(endpoint || '').trim().replace(/\/+$/, '');
 
+/**
+ * 构建查询字符串
+ * 
+ * @param {Record<string, string|number|undefined>} params - 查询参数
+ * @returns {string} 查询字符串（含 ? 前缀）
+ */
 const buildQueryString = (params: Record<string, string | number | undefined>) => {
   const query = new URLSearchParams();
   Object.entries(params).forEach(([key, value]) => {
@@ -15,6 +55,13 @@ const buildQueryString = (params: Record<string, string | number | undefined>) =
   return queryString ? `?${queryString}` : '';
 };
 
+/**
+ * 从 localStorage 获取 JSON 数据
+ * 
+ * @template T - 数据类型
+ * @param {string} key - 存储键
+ * @returns {T|null} 解析后的数据或 null
+ */
 const getStoredJson = <T>(key: string): T | null => {
   if (typeof window === 'undefined') return null;
   const raw = window.localStorage.getItem(key);
@@ -26,26 +73,46 @@ const getStoredJson = <T>(key: string): T | null => {
   }
 };
 
+/**
+ * 保存 JSON 数据到 localStorage
+ * 
+ * @param {string} key - 存储键
+ * @param {unknown} value - 要保存的数据
+ */
 const setStoredJson = (key: string, value: unknown) => {
   if (typeof window === 'undefined') return;
   window.localStorage.setItem(key, JSON.stringify(value));
 };
 
+/** New API 系统状态 */
 export interface NewApiStatus {
+  /** 系统名称 */
   system_name?: string;
+  /** 服务器地址 */
   server_address?: string;
+  /** 是否需要邮箱验证 */
   email_verification?: boolean;
+  /** 是否开启 Turnstile 验证 */
   turnstile_check?: boolean;
+  /** Turnstile 站点密钥 */
   turnstile_site_key?: string;
+  /** 充值链接 */
   top_up_link?: string;
+  /** 每单位配额 */
   quota_per_unit?: number;
+  /** 是否以货币显示 */
   display_in_currency?: boolean;
+  /** 配额显示类型 */
   quota_display_type?: string;
+  /** 自定义货币符号 */
   custom_currency_symbol?: string;
+  /** 自定义汇率 */
   custom_currency_exchange_rate?: number;
+  /** 系统版本 */
   version?: string;
 }
 
+/** 认证用户信息 */
 export interface NewApiAuthUser {
   id: number;
   username: string;
@@ -56,6 +123,7 @@ export interface NewApiAuthUser {
   require_2fa?: boolean;
 }
 
+/** 完整用户信息 */
 export interface NewApiUser {
   id: number;
   username: string;
@@ -75,6 +143,7 @@ export interface NewApiUser {
   permissions?: Record<string, unknown>;
 }
 
+/** 用户会话 */
 export interface NewApiSession {
   endpoint: string;
   userId: number;
@@ -83,6 +152,7 @@ export interface NewApiSession {
   user?: NewApiUser;
 }
 
+/** 分页响应 */
 export interface NewApiPage<T> {
   page: number;
   page_size: number;
@@ -90,6 +160,7 @@ export interface NewApiPage<T> {
   items: T[];
 }
 
+/** 支付方式 */
 export interface NewApiPayMethod {
   name: string;
   type: string;
@@ -97,6 +168,7 @@ export interface NewApiPayMethod {
   min_topup?: string | number;
 }
 
+/** 充值信息 */
 export interface NewApiTopupInfo {
   enable_online_topup?: boolean;
   enable_stripe_topup?: boolean;
@@ -109,6 +181,7 @@ export interface NewApiTopupInfo {
   discount?: Record<string, number>;
 }
 
+/** 订阅计划 */
 export interface NewApiSubscriptionPlan {
   id: number;
   title?: string;
@@ -127,10 +200,12 @@ export interface NewApiSubscriptionPlan {
   creem_product_id?: string;
 }
 
+/** 订阅计划项 */
 export interface NewApiSubscriptionPlanItem {
   plan?: NewApiSubscriptionPlan;
 }
 
+/** 用户订阅 */
 export interface NewApiUserSubscription {
   id: number;
   plan_id: number;
@@ -141,16 +216,19 @@ export interface NewApiUserSubscription {
   status?: string;
 }
 
+/** 订阅摘要 */
 export interface NewApiSubscriptionSummary {
   subscription?: NewApiUserSubscription;
 }
 
+/** 用户订阅自查询结果 */
 export interface NewApiSubscriptionSelf {
   billing_preference?: string;
   subscriptions?: NewApiSubscriptionSummary[];
   all_subscriptions?: NewApiSubscriptionSummary[];
 }
 
+/** API Token */
 export interface NewApiToken {
   id: number;
   user_id: number;
@@ -170,6 +248,7 @@ export interface NewApiToken {
   cross_group_retry?: boolean;
 }
 
+/** Token 创建参数 */
 export interface NewApiTokenCreatePayload {
   name: string;
   remain_quota: number;
@@ -182,6 +261,7 @@ export interface NewApiTokenCreatePayload {
   cross_group_retry?: boolean;
 }
 
+/** 使用日志 */
 export interface NewApiLog {
   id: number;
   user_id: number;
@@ -205,12 +285,14 @@ export interface NewApiLog {
   other?: string;
 }
 
+/** 日志统计 */
 export interface NewApiLogStats {
   quota: number;
   rpm: number;
   tpm: number;
 }
 
+/** AI 任务 */
 export interface NewApiTask {
   id: number;
   created_at: number;
@@ -234,6 +316,7 @@ export interface NewApiTask {
   data?: unknown;
 }
 
+/** API 响应包装 */
 interface NewApiEnvelope<T> {
   success: boolean;
   message: string;
@@ -241,12 +324,14 @@ interface NewApiEnvelope<T> {
   url?: string;
 }
 
+/** 登录结果 */
 export interface NewApiLoginResult {
   requireTwoFactor: boolean;
   session?: NewApiSession;
   user?: NewApiUser;
 }
 
+/** 日志查询参数 */
 export interface NewApiLogsQuery {
   page?: number;
   pageSize?: number;
@@ -260,6 +345,7 @@ export interface NewApiLogsQuery {
   endTimestamp?: number;
 }
 
+/** 任务查询参数 */
 export interface NewApiTasksQuery {
   page?: number;
   pageSize?: number;
@@ -272,6 +358,14 @@ export interface NewApiTasksQuery {
   endTimestamp?: number;
 }
 
+/**
+ * 解包 API 响应
+ * 
+ * @template T - 数据类型
+ * @param {NewApiEnvelope<T>} payload - API 响应
+ * @returns {T} 响应数据
+ * @throws {Error} 请求失败时抛出
+ */
 const unwrapEnvelope = <T>(payload: NewApiEnvelope<T>): T => {
   if (!payload.success) {
     throw new Error(payload.message || '请求失败');
@@ -279,6 +373,17 @@ const unwrapEnvelope = <T>(payload: NewApiEnvelope<T>): T => {
   return payload.data;
 };
 
+/**
+ * 代理请求
+ * 
+ * 通过代理发送请求到 New API。
+ * 
+ * @template T - 响应类型
+ * @param {string} path - API 路径
+ * @param {RequestInit} [init] - 请求配置
+ * @returns {Promise<T>} 响应数据
+ * @throws {Error} 请求失败时抛出
+ */
 const proxyFetch = async <T>(path: string, init: RequestInit = {}): Promise<T> => {
   const response = await fetch(path, {
     ...init,

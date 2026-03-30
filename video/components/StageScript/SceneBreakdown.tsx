@@ -6,6 +6,7 @@ import { filterBySceneIdCompat } from '../../services/storyboardIdUtils';
 import CharacterList from './CharacterList';
 import SceneList from './SceneList';
 import ShotRow from './ShotRow';
+import { useMobileDetect } from '../../hooks/useMobileDetect';
 
 interface Props {
   project: ProjectState;
@@ -64,17 +65,18 @@ const SceneBreakdown: React.FC<Props> = ({
   onDeleteShot,
   onBackToStory
 }) => {
+  const { isMobile } = useMobileDetect();
   const uniqueScenes = deduplicateScenes(project.scriptData?.scenes);
 
   return (
     <div className="flex flex-col h-full bg-[var(--bg-base)] animate-in fade-in duration-500">
       {/* Header */}
-      <div className="h-16 px-6 border-b border-[var(--border-primary)] bg-[var(--bg-sunken)] flex items-center justify-between shrink-0 z-20">
-        <div className="flex items-center gap-6">
+      <div className={`px-6 border-b border-[var(--border-primary)] bg-[var(--bg-sunken)] flex items-center justify-between shrink-0 z-20 ${isMobile ? 'h-14' : 'h-16'}`}>
+        <div className={`flex items-center gap-6 ${isMobile ? 'flex-col items-start gap-1' : ''}`}>
           <h2 className="text-lg font-light text-[var(--text-primary)] tracking-tight flex items-center gap-3">
             <List className="w-5 h-5 text-[var(--text-tertiary)]" />
             拍摄清单
-            <span className="text-xs text-[var(--text-muted)] font-mono uppercase tracking-wider ml-1">Script Manifest</span>
+            {!isMobile && <span className="text-xs text-[var(--text-muted)] font-mono uppercase tracking-wider ml-1">Script Manifest</span>}
           </h2>
           <div className="h-6 w-px bg-[var(--border-primary)]"></div>
           
@@ -100,9 +102,9 @@ const SceneBreakdown: React.FC<Props> = ({
       </div>
 
       {/* Content Split View */}
-      <div className="flex-1 overflow-hidden flex">
-        {/* Sidebar */}
-        <div className="w-72 border-r border-[var(--border-primary)] bg-[var(--bg-primary)] flex flex-col hidden lg:flex">
+      <div className={`flex-1 overflow-hidden ${isMobile ? 'flex-col overflow-y-auto' : 'flex'}`}>
+        {/* Sidebar - Hidden on mobile */}
+        <div className="w-72 border-r border-[var(--border-primary)] bg-[var(--bg-primary)] flex-col hidden lg:flex">
           <div className="p-6 border-b border-[var(--border-subtle)]">
             <h3 className="text-[10px] font-bold text-[var(--text-muted)] uppercase tracking-widest mb-4 flex items-center gap-2">
               <TextQuote className="w-3 h-3" /> 故事梗概
@@ -133,14 +135,14 @@ const SceneBreakdown: React.FC<Props> = ({
               return (
                 <div key={scene.id} className="border-b border-[var(--border-primary)]">
                   {/* Scene Header */}
-                  <div className="sticky top-0 z-10 bg-[var(--bg-sunken)]/95 backdrop-blur border-y border-[var(--border-primary)] px-8 py-5 flex items-center justify-between shadow-lg shadow-black/20">
+                  <div className={`sticky top-0 z-10 bg-[var(--bg-sunken)]/95 backdrop-blur border-y border-[var(--border-primary)] flex items-center justify-between shadow-lg shadow-black/20 ${isMobile ? 'px-4 py-3 flex-col items-start gap-2' : 'px-8 py-5'}`}>
                     <div className="flex items-baseline gap-4">
                       <span className="text-3xl font-bold text-[var(--text-primary)]/10 font-mono">{(index + 1).toString().padStart(2, '0')}</span>
                       <h3 className="text-lg font-bold text-[var(--text-primary)] uppercase tracking-wider">
                         {scene.location}
                       </h3>
                     </div>
-                    <div className="flex items-center gap-4 text-[10px] font-mono uppercase tracking-widest text-[var(--text-tertiary)]">
+                    <div className={`flex items-center gap-4 text-[10px] font-mono uppercase tracking-widest text-[var(--text-tertiary)] ${isMobile ? 'flex-wrap' : ''}`}>
                       <span className="flex items-center gap-1.5"><Clock className="w-3 h-3"/> {scene.time}</span>
                       <span className="text-[var(--text-muted)]">|</span>
                       <span>{scene.atmosphere}</span>

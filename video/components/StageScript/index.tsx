@@ -1,6 +1,55 @@
+/**
+ * @fileoverview StageScript - 剧本编辑主组件
+ * @module components/StageScript
+ * @author AI Director Team
+ * 
+ * @description
+ * 剧本编辑阶段的核心组件，提供：
+ * 1. 剧本解析 (Agent 1+2+3) - 原始文本→结构化剧本→分镜
+ * 2. 剧本续写 - AI智能续写剧本内容
+ * 3. 剧本改写 - 局部/流式改写优化
+ * 4. 视觉风格推断 - 从参考图片推断风格
+ * 5. 移动端适配 - Tab切换适配小屏幕
+ * 
+ * @flow
+ * 
+ * 剧本解析流程 (analyze 函数):
+ * ```
+ * 用户点击"分析剧本"
+ *     ├── 检查配置有效性
+ *     ├── 加载检查点 (checkpoint)
+ *     ├── 如果 checkpoint.step = 'structure'
+ *     │   └── parseScriptStructure()          - Agent 1
+ *     ├── 如果 checkpoint.step = 'visuals'
+ *     │   └── enrichScriptDataVisuals()        - Agent 2
+ *     ├── 如果 checkpoint.step = 'shots'
+ *     │   └── generateShotList()               - Agent 3
+ *     └── updateProject() - 保存结果
+ * ```
+ * 
+ * 移动端Tab切换:
+ * ```
+ * activeTab
+ *     ├── 'story'  → SceneBreakdown (场景分析)
+ *     ├── 'script' → ScriptEditor (剧本编辑器)
+ *     └── 'config' → ConfigPanel (配置面板)
+ * ```
+ * 
+ * @dependencies
+ * - aiService: 剧本解析/续写/改写服务
+ * - assetMatchService: 资产匹配
+ * - useMobileDetect: 移动端检测
+ * 
+ * @external
+ * - IndexedDB: 检查点持久化
+ * - AI API: 剧本生成
+ */
+
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { ProjectState, ScriptData, ScriptGenerationCheckpoint, ScriptGenerationStep, Shot } from '../../types';
 import { useAlert } from '../GlobalAlert';
+import { useMobileDetect } from '../../hooks/useMobileDetect';
+import { FileText, Film, SlidersHorizontal, Download, ChevronLeft, Settings } from 'lucide-react';
 import {
   parseScriptStructure,
   enrichScriptDataVisuals,
@@ -35,6 +84,19 @@ import {
   shotBelongsToGroup,
 } from '../../services/storyboardIdUtils';
 
+// ============================================
+// 类型定义
+// ============================================
+
+/**
+ * 组件属性接口
+ * 
+ * @interface Props
+ * @property {ProjectState} project - 当前项目状态
+ * @property {Function} updateProject - 更新项目状态的回调
+ * @property {Function} [onShowModelConfig] - 显示模型配置回调
+ * @property {Function} [onGeneratingChange] - 生成状态变化回调
+ */
 interface Props {
   project: ProjectState;
   updateProject: (updates: Partial<ProjectState> | ((prev: ProjectState) => ProjectState)) => void;
@@ -42,23 +104,66 @@ interface Props {
   onGeneratingChange?: (isGenerating: boolean) => void;
 }
 
-type TabMode = 'story' | 'script';
+/**
+ * Tab模式类型
+ * 
+ * @typedef {'story'|'script'|'config'} TabMode
+ */
+type TabMode = 'story' | 'script' | 'config';
+
+/**
+ * 分析流程步骤类型
+ * 
+ * @typedef {ScriptGenerationStep|'done'} AnalyzeRunStep
+ */
 type AnalyzeRunStep = ScriptGenerationStep | 'done';
 
+// ============================================
+// 组件实现
+// ============================================
+
+/**
+ * StageScript - 剧本编辑主组件
+ * 
+ * 提供完整的剧本编辑、解析、续写、改写功能。
+ * 
+ * @param {Props} props - 组件属性
+ * @returns {JSX.Element}
+ */
 const StageScript: React.FC<Props> = ({ project, updateProject, onShowModelConfig, onGeneratingChange }) => {
   const { showAlert } = useAlert();
+  const { isMobile } = useMobileDetect();
   const promptTemplates = useMemo(
     () => resolvePromptTemplateConfig(project.promptTemplateOverrides),
     [project.promptTemplateOverrides]
   );
   const [activeTab, setActiveTab] = useState<TabMode>(project.scriptData ? 'script' : 'story');
 
+  /**
+   * 获取最终值 - 处理自定义输入
+   * 
+   * 如果选择的值不是 'custom'，直接返回选择值；
+   * 否则返回自定义输入值或回退值。
+   * 
+   * @param {string} selected - 选择的值
+   * @param {string} customInput - 自定义输入
+   * @param {string} fallback - 回退值
+   * @returns {string} 最终使用的值
+   */
   const getDraftValue = (selected: string, customInput: string, fallback: string): string => {
     if (selected !== 'custom') return selected;
     const trimmed = customInput.trim();
     return trimmed || fallback;
   };
 
+  /**
+   * 计算字符串哈希值
+   * 
+   * 使用 DJB2 算法计算字符串哈希，用于生成配置指纹。
+   * 
+   * @param {string} raw - 原始字符串
+   * @returns {string} 哈希值
+   */
   const hashRaw = (raw: string): string => {
     let hash = 5381;
     for (let i = 0; i < raw.length; i += 1) {
@@ -67,6 +172,20 @@ const StageScript: React.FC<Props> = ({ project, updateProject, onShowModelConfi
     return `${(hash >>> 0).toString(16)}-${raw.length}`;
   };
 
+  /**
+   * 构建分析配置指纹
+   * 
+   * 用于检测剧本配置是否变化，决定是否复用已有结果。
+   * 
+   * @param {Object} input - 配置输入
+   * @param {string} input.script - 剧本文本
+   * @param {string} input.language - 语言
+   * @param {string} input.targetDuration - 目标时长
+   * @param {string} input.model - 模型
+   * @param {string} input.visualStyle - 视觉风格
+   * @param {boolean} input.enableQualityCheck - 是否启用质量检查
+   * @returns {string} 配置指纹
+   */
   const buildAnalyzeConfigKey = (input: {
     script: string;
     language: string;
@@ -79,10 +198,25 @@ const StageScript: React.FC<Props> = ({ project, updateProject, onShowModelConfi
     return `v1-${hashRaw(raw)}`;
   };
 
+  /**
+   * 构建步骤指纹
+   * 
+   * @param {ScriptGenerationStep} step - 生成步骤
+   * @param {Record<string, unknown>} payload - 步骤数据
+   * @returns {string} 步骤指纹
+   */
   const buildStepKey = (step: ScriptGenerationStep, payload: Record<string, unknown>): string => {
     return `${step}-${hashRaw(JSON.stringify(payload))}`;
   };
 
+  /**
+   * 标准化资产键名
+   * 
+   * 用于资产匹配，去除特殊字符并统一大小写。
+   * 
+   * @param {string} value - 原始值
+   * @returns {string} 标准化后的键名
+   */
   const normalizeAssetKey = (value: string): string => {
     return String(value || '')
       .toLowerCase()
@@ -91,6 +225,14 @@ const StageScript: React.FC<Props> = ({ project, updateProject, onShowModelConfi
       .trim();
   };
 
+  /**
+   * 深拷贝剧本数据
+   * 
+   * 优先使用 structuredClone，降级使用 JSON.parse/stringify。
+   * 
+   * @param {ScriptData} data - 剧本数据
+   * @returns {ScriptData} 拷贝后的数据
+   */
   const cloneScriptData = (data: ScriptData): ScriptData => {
     if (typeof structuredClone === 'function') {
       return structuredClone(data);
@@ -98,12 +240,29 @@ const StageScript: React.FC<Props> = ({ project, updateProject, onShowModelConfi
     return JSON.parse(JSON.stringify(data)) as ScriptData;
   };
 
+  /**
+   * 按键去重数组
+   * 
+   * @template T - 数组项类型
+   * @param {T[]} items - 数组
+   * @param {(item: T) => string} getKey - 获取键的函数
+   * @returns {T[]} 去重后的数组
+   */
   const dedupeByKey = <T,>(items: T[], getKey: (item: T) => string): T[] => {
     const map = new Map<string, T>();
     items.forEach(item => map.set(getKey(item), item));
     return Array.from(map.values());
   };
 
+  /**
+   * 从剧本数据重建资产引用
+   * 
+   * 根据剧本中的角色/场景/道具数据，重建资产库引用关系。
+   * 用于剧本解析后与资产库的关联。
+   * 
+   * @param {ScriptData} scriptData - 剧本数据
+   * @returns {Pick<ProjectState, 'characterRefs' | 'sceneRefs' | 'propRefs'>} 资产引用对象
+   */
   const rebuildAssetRefsFromScriptData = (
     scriptData: ScriptData
   ): Pick<ProjectState, 'characterRefs' | 'sceneRefs' | 'propRefs'> => {
@@ -143,6 +302,13 @@ const StageScript: React.FC<Props> = ({ project, updateProject, onShowModelConfi
     return { characterRefs, sceneRefs, propRefs };
   };
 
+  /**
+   * 附加生成元数据到剧本
+   * 
+   * @param {ScriptData} source - 源剧本数据
+   * @param {Partial<NonNullable<ScriptData['generationMeta']>>} patch - 元数据补丁
+   * @returns {ScriptData} 更新后的剧本数据
+   */
   const attachGenerationMeta = (
     source: ScriptData,
     patch: Partial<NonNullable<ScriptData['generationMeta']>>
@@ -155,6 +321,16 @@ const StageScript: React.FC<Props> = ({ project, updateProject, onShowModelConfi
     }
   });
 
+  /**
+   * 构建资产复用查找表
+   * 
+   * 创建按ID和按名称索引的资产映射，用于智能复用已有视觉数据。
+   * 
+   * @template T - 资产类型
+   * @param {T[]} items - 资产数组
+   * @param {(item: T) => string} getKey - 获取资产名称键的函数
+   * @returns {{byId: Map<string, T>; byKey: Map<string, T>}} 查找表对象
+   */
   const buildReuseLookup = <T extends { id: string }>(
     items: T[],
     getKey: (item: T) => string
@@ -172,6 +348,17 @@ const StageScript: React.FC<Props> = ({ project, updateProject, onShowModelConfi
     return { byId, byKey };
   };
 
+  /**
+   * 复用之前剧本的视觉数据
+   * 
+   * 当剧本结构变化但语言/风格/模型不变时，复用已有的角色/场景/道具视觉提示词，
+   * 避免重复生成，节省时间和费用。
+   * 
+   * @param {ScriptData} current - 当前剧本数据
+   * @param {ScriptData | null} previous - 之前的剧本数据
+   * @param {boolean} reuseArtDirection - 是否复用美术指导
+   * @returns {ScriptData} 合并后的剧本数据
+   */
   const reuseVisualDataFromPrevious = (
     current: ScriptData,
     previous: ScriptData | null,
@@ -246,6 +433,14 @@ const StageScript: React.FC<Props> = ({ project, updateProject, onShowModelConfi
     return next;
   };
 
+  /**
+   * 判断是否为占位符项目标题
+   * 
+   * 检测自动生成或默认的标题格式。
+   * 
+   * @param {string} value - 标题值
+   * @returns {boolean} 是否为占位符
+   */
   const isPlaceholderProjectTitle = (value: string): boolean => {
     const trimmed = value.trim();
     if (!trimmed) return true;
@@ -255,6 +450,21 @@ const StageScript: React.FC<Props> = ({ project, updateProject, onShowModelConfi
     return false;
   };
 
+  /**
+   * 补充剧本数据元信息
+   * 
+   * 为剧本数据添加时长、语言、风格、模型等元信息，
+   * 并根据用户输入的标题更新剧本标题（如果不是占位符）。
+   * 
+   * @param {ScriptData} source - 源剧本数据
+   * @param {Object} params - 参数对象
+   * @param {string} params.targetDuration - 目标时长
+   * @param {string} params.language - 语言
+   * @param {string} params.visualStyle - 视觉风格
+   * @param {string} params.model - 模型
+   * @param {string} params.localTitle - 本地标题
+   * @returns {ScriptData} 补充后的剧本数据
+   */
   const hydrateScriptDataMeta = (
     source: ScriptData,
     params: {
@@ -279,6 +489,16 @@ const StageScript: React.FC<Props> = ({ project, updateProject, onShowModelConfi
     return next;
   };
 
+  /**
+   * 创建剧本分析检查点
+   * 
+   * 用于断点续传，保存当前进度以便失败后从断点继续。
+   * 
+   * @param {ScriptGenerationStep} step - 当前步骤
+   * @param {string} configKey - 配置指纹
+   * @param {ScriptData} [scriptData] - 中间结果数据
+   * @returns {ScriptGenerationCheckpoint} 检查点对象
+   */
   const createAnalyzeCheckpoint = (
     step: ScriptGenerationStep,
     configKey: string,
@@ -290,6 +510,13 @@ const StageScript: React.FC<Props> = ({ project, updateProject, onShowModelConfi
     updatedAt: Date.now()
   });
 
+  /**
+   * 判断错误是否为中止/取消错误
+   * 
+   * @param {unknown} err - 错误对象
+   * @param {AbortSignal} [signal] - 中止信号
+   * @returns {boolean} 是否为中止错误
+   */
   const isAbortError = (err: unknown, signal?: AbortSignal): boolean => {
     if (signal?.aborted) return true;
     const message = String((err as any)?.message || '').toLowerCase();
@@ -301,6 +528,10 @@ const StageScript: React.FC<Props> = ({ project, updateProject, onShowModelConfi
       message.includes('取消')
     );
   };
+
+  // ============================================
+  // 状态定义
+  // ============================================
   
   // Configuration state
   const [localScript, setLocalScript] = useState(project.rawScript);
@@ -437,6 +668,12 @@ const StageScript: React.FC<Props> = ({ project, updateProject, onShowModelConfi
     updateProject
   ]);
 
+  /**
+   * 将文件转换为 Data URL
+   * 
+   * @param {File} file - 文件对象
+   * @returns {Promise<string>} Data URL
+   */
   const fileToDataUrl = (file: File): Promise<string> => new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => resolve(String(reader.result || ''));
@@ -444,6 +681,14 @@ const StageScript: React.FC<Props> = ({ project, updateProject, onShowModelConfi
     reader.readAsDataURL(file);
   });
 
+  /**
+   * 从参考图片推断视觉风格
+   * 
+   * 用户上传图片后，调用 AI 分析图片风格并生成视觉提示词。
+   * 
+   * @param {File} file - 图片文件
+   * @returns {Promise<void>}
+   */
   const handleInferVisualStyleByImage = async (file: File) => {
     if (isInferringVisualStyle || isProcessing || isContinuing || isRewriting) {
       return;
@@ -489,6 +734,18 @@ const StageScript: React.FC<Props> = ({ project, updateProject, onShowModelConfi
     }
   };
 
+  /**
+   * 分析剧本
+   * 
+   * 核心剧本解析流程：
+   * 1. 检查配置有效性
+   * 2. 计算配置指纹，检测是否有检查点可恢复
+   * 3. 按步骤执行：structure → visuals → shots
+   * 4. 支持断点续传、增量生成、场景复用
+   * 5. 资产匹配检查
+   * 
+   * @returns {Promise<void>}
+   */
   const handleAnalyze = async () => {
     const finalDuration = getFinalValue(localDuration, customDurationInput);
     const finalModel = getFinalValue(localModel, customModelInput);
@@ -768,6 +1025,11 @@ const StageScript: React.FC<Props> = ({ project, updateProject, onShowModelConfi
     }
   };
 
+  /**
+   * 取消剧本分析
+   * 
+   * 中止正在进行的剧本解析流程。
+   */
   const handleCancelAnalyze = () => {
     if (!isProcessing) return;
     analyzeAbortControllerRef.current?.abort();
@@ -775,6 +1037,13 @@ const StageScript: React.FC<Props> = ({ project, updateProject, onShowModelConfi
     logScriptProgress('正在取消当前生成流程...');
   };
 
+  /**
+   * 确认资产匹配
+   * 
+   * 用户确认使用资产库匹配结果后，应用匹配并保存到项目。
+   * 
+   * @param {AssetMatchResult} finalMatches - 最终匹配结果
+   */
   const handleAssetMatchConfirm = (finalMatches: AssetMatchResult) => {
     if (!pendingParseResult) return;
     const { scriptData, shots } = pendingParseResult;
@@ -795,6 +1064,11 @@ const StageScript: React.FC<Props> = ({ project, updateProject, onShowModelConfi
     setActiveTab('script');
   };
 
+  /**
+   * 取消资产匹配
+   * 
+   * 用户跳过资产匹配，直接使用解析结果。
+   */
   const handleAssetMatchCancel = () => {
     if (!pendingParseResult) return;
     const { scriptData, shots, title } = pendingParseResult;
@@ -815,6 +1089,14 @@ const StageScript: React.FC<Props> = ({ project, updateProject, onShowModelConfi
     setActiveTab('script');
   };
 
+  /**
+   * 续写剧本
+   * 
+   * 基于当前剧本内容，使用 AI 智能续写后续内容。
+   * 支持流式输出，自动截断超出限制的内容。
+   * 
+   * @returns {Promise<void>}
+   */
   const handleContinueScript = async () => {
     const finalModel = getFinalValue(localModel, customModelInput);
     const baseScript = localScript;
@@ -909,6 +1191,14 @@ const StageScript: React.FC<Props> = ({ project, updateProject, onShowModelConfi
     }
   };
 
+  /**
+   * 改写剧本
+   * 
+   * 使用 AI 对当前剧本进行整体改写优化。
+   * 支持流式输出，失败后自动回退到原稿。
+   * 
+   * @returns {Promise<void>}
+   */
   const handleRewriteScript = async () => {
     const finalModel = getFinalValue(localModel, customModelInput);
     const baseScript = localScript;
@@ -992,6 +1282,12 @@ const StageScript: React.FC<Props> = ({ project, updateProject, onShowModelConfi
     }
   };
 
+  /**
+   * 处理文本选择变化
+   * 
+   * @param {number} start - 选择起始位置
+   * @param {number} end - 选择结束位置
+   */
   const handleSelectionChange = (start: number, end: number) => {
     if (end <= start) {
       setSelectionRange(null);
@@ -999,6 +1295,10 @@ const StageScript: React.FC<Props> = ({ project, updateProject, onShowModelConfi
     }
     setSelectionRange({ start, end });
   };
+
+  // ============================================
+  // 渲染
+  // ============================================
 
   const selectedText = selectionRange
     ? localScript.slice(selectionRange.start, selectionRange.end)
@@ -1403,7 +1703,7 @@ const StageScript: React.FC<Props> = ({ project, updateProject, onShowModelConfi
   return (
     <div className="h-full bg-[var(--bg-base)]">
       {showProcessingToast && (
-        <div className="fixed right-4 top-4 z-[9999] w-full max-w-md rounded-xl border border-[var(--border-default)] bg-black/80 px-4 py-3 shadow-2xl backdrop-blur">
+        <div className={`fixed z-[9999] rounded-xl border border-[var(--border-default)] bg-black/80 px-4 py-3 shadow-2xl backdrop-blur ${isMobile ? 'right-2 left-2 top-2' : 'right-4 top-4 w-full max-w-md'}`}>
           <div className="flex items-center gap-3">
             <div className="h-4 w-4 animate-spin rounded-full border-2 border-zinc-500 border-t-white" />
             <div className="text-sm text-white">{toastMessage}</div>
@@ -1430,8 +1730,8 @@ const StageScript: React.FC<Props> = ({ project, updateProject, onShowModelConfi
           )}
         </div>
       )}
-      {activeTab === 'story' ? (
-        <div className="flex h-full bg-[var(--bg-base)] text-[var(--text-secondary)]">
+      {activeTab === 'story' || activeTab === 'config' ? (
+        <div className={`h-full bg-[var(--bg-base)] text-[var(--text-secondary)] ${isMobile ? 'flex flex-col overflow-auto pb-20' : 'flex'}`}>
           <ConfigPanel
             title={localTitle}
             duration={localDuration}
@@ -1461,54 +1761,100 @@ const StageScript: React.FC<Props> = ({ project, updateProject, onShowModelConfi
             canCancelAnalyze={!!analyzeAbortControllerRef.current}
             onCancelAnalyze={handleCancelAnalyze}
           />
-          <ScriptEditor
-            script={localScript}
-            scriptSoftLimit={SCRIPT_SOFT_LIMIT}
-            scriptHardLimit={SCRIPT_HARD_LIMIT}
-            onChange={setLocalScript}
-            onContinue={handleContinueScript}
-            onRewrite={handleRewriteScript}
-            onSelectionChange={handleSelectionChange}
-            selectedText={selectedText}
-            rewriteInstruction={rewriteInstruction}
-            onRewriteInstructionChange={setRewriteInstruction}
-            onRewriteSelection={handleRewriteSelection}
-            onUndoRewrite={handleUndoRewrite}
-            canUndoRewrite={!!lastRewriteSnapshot}
-            isContinuing={isContinuing}
-            isRewriting={isRewriting}
-            lastModified={project.lastModified}
-          />
+          {activeTab === 'story' && (
+            <ScriptEditor
+              script={localScript}
+              scriptSoftLimit={SCRIPT_SOFT_LIMIT}
+              scriptHardLimit={SCRIPT_HARD_LIMIT}
+              onChange={setLocalScript}
+              onContinue={handleContinueScript}
+              onRewrite={handleRewriteScript}
+              onSelectionChange={handleSelectionChange}
+              selectedText={selectedText}
+              rewriteInstruction={rewriteInstruction}
+              onRewriteInstructionChange={setRewriteInstruction}
+              onRewriteSelection={handleRewriteSelection}
+              onUndoRewrite={handleUndoRewrite}
+              canUndoRewrite={!!lastRewriteSnapshot}
+              isContinuing={isContinuing}
+              isRewriting={isRewriting}
+              lastModified={project.lastModified}
+            />
+          )}
         </div>
       ) : (
-        <SceneBreakdown
-          project={project}
-          editingCharacterId={editingCharacterId}
-          editingCharacterPrompt={editingCharacterPrompt}
-          editingShotId={editingShotId}
-          editingShotPrompt={editingShotPrompt}
-          editingShotCharactersId={editingShotCharactersId}
-          editingShotActionId={editingShotActionId}
-          editingShotActionText={editingShotActionText}
-          editingShotDialogueText={editingShotDialogueText}
-          onEditCharacter={handleEditCharacter}
-          onSaveCharacter={handleSaveCharacter}
-          onCancelCharacterEdit={handleCancelCharacterEdit}
-          onEditShotPrompt={handleEditShotPrompt}
-          onSaveShotPrompt={handleSaveShotPrompt}
-          onCancelShotPrompt={handleCancelShotPrompt}
-          onEditShotCharacters={handleEditShotCharacters}
-          onAddCharacterToShot={handleAddCharacterToShot}
-          onRemoveCharacterFromShot={handleRemoveCharacterFromShot}
-          onCloseShotCharactersEdit={handleCloseShotCharactersEdit}
-          onEditShotAction={handleEditShotAction}
-          onSaveShotAction={handleSaveShotAction}
-          onCancelShotAction={handleCancelShotAction}
-          onAddShot={handleAddShot}
-          onAddSubShot={handleAddSubShot}
-          onDeleteShot={handleDeleteShot}
-          onBackToStory={() => setActiveTab('story')}
-        />
+        <div className={`h-full ${isMobile ? 'pb-20' : ''}`}>
+          <SceneBreakdown
+            project={project}
+            editingCharacterId={editingCharacterId}
+            editingCharacterPrompt={editingCharacterPrompt}
+            editingShotId={editingShotId}
+            editingShotPrompt={editingShotPrompt}
+            editingShotCharactersId={editingShotCharactersId}
+            editingShotActionId={editingShotActionId}
+            editingShotActionText={editingShotActionText}
+            editingShotDialogueText={editingShotDialogueText}
+            onEditCharacter={handleEditCharacter}
+            onSaveCharacter={handleSaveCharacter}
+            onCancelCharacterEdit={handleCancelCharacterEdit}
+            onEditShotPrompt={handleEditShotPrompt}
+            onSaveShotPrompt={handleSaveShotPrompt}
+            onCancelShotPrompt={handleCancelShotPrompt}
+            onEditShotCharacters={handleEditShotCharacters}
+            onAddCharacterToShot={handleAddCharacterToShot}
+            onRemoveCharacterFromShot={handleRemoveCharacterFromShot}
+            onCloseShotCharactersEdit={handleCloseShotCharactersEdit}
+            onEditShotAction={handleEditShotAction}
+            onSaveShotAction={handleSaveShotAction}
+            onCancelShotAction={handleCancelShotAction}
+            onAddShot={handleAddShot}
+            onAddSubShot={handleAddSubShot}
+            onDeleteShot={handleDeleteShot}
+            onBackToStory={() => setActiveTab('story')}
+          />
+        </div>
+      )}
+
+      {/* Mobile Bottom Navigation */}
+      {isMobile && (
+        <div className="fixed bottom-0 left-0 right-0 z-50 bg-[var(--bg-elevated)] border-t border-[var(--border-primary)] pb-[env(safe-area-inset-bottom)]">
+          <div className="flex items-center justify-around h-16">
+            <button
+              onClick={() => setActiveTab('story')}
+              className={`flex flex-col items-center justify-center gap-1 flex-1 h-full ${
+                activeTab === 'story' ? 'text-[var(--accent)]' : 'text-[var(--text-tertiary)]'
+              }`}
+            >
+              <FileText className="w-5 h-5" />
+              <span className="text-[11px]">剧本</span>
+            </button>
+            <button
+              onClick={() => setActiveTab('script')}
+              className={`flex flex-col items-center justify-center gap-1 flex-1 h-full ${
+                activeTab === 'script' ? 'text-[var(--accent)]' : 'text-[var(--text-tertiary)]'
+              }`}
+            >
+              <Film className="w-5 h-5" />
+              <span className="text-[11px]">分镜</span>
+            </button>
+            <button
+              onClick={() => setActiveTab('config')}
+              className={`flex flex-col items-center justify-center gap-1 flex-1 h-full ${
+                activeTab === 'config' ? 'text-[var(--accent)]' : 'text-[var(--text-tertiary)]'
+              }`}
+            >
+              <SlidersHorizontal className="w-5 h-5" />
+              <span className="text-[11px]">配置</span>
+            </button>
+            <button
+              onClick={() => {/* TODO: Export functionality */}}
+              className="flex flex-col items-center justify-center gap-1 flex-1 h-full text-[var(--text-tertiary)]"
+            >
+              <Download className="w-5 h-5" />
+              <span className="text-[11px]">导出</span>
+            </button>
+          </div>
+        </div>
       )}
 
       {pendingParseResult && (

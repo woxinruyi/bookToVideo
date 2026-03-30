@@ -1,6 +1,7 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { Film } from 'lucide-react';
 import { ProjectState } from '../../types';
+import { useMobileDetect } from '../../hooks/useMobileDetect';
 import {
   downloadMasterVideo,
   downloadSourceAssets,
@@ -35,6 +36,7 @@ interface Props {
 
 const StageExport: React.FC<Props> = ({ project }) => {
   const { showAlert } = useAlert();
+  const isMobile = useMobileDetect();
   const completedShots = getCompletedShots(project);
   const progress = calculateProgress(project);
   const estimatedDuration = calculateEstimatedDuration(project);
@@ -201,22 +203,22 @@ const StageExport: React.FC<Props> = ({ project }) => {
   return (
     <div className={STYLES.container}>
       {/* Header */}
-      <div className={STYLES.header.container}>
-        <div className="flex items-center gap-4">
-          <h2 className={STYLES.header.title}>
-            <Film className="w-5 h-5 text-[var(--accent)]" />
-            成片与导出 <span className={STYLES.header.subtitle}>渲染与导出</span>
+      <div className={`${STYLES.header.container} ${isMobile ? 'flex-col h-auto py-3 gap-2' : ''}`}>
+        <div className={`flex items-center gap-4 ${isMobile ? 'w-full justify-between' : ''}`}>
+          <h2 className={`${STYLES.header.title} ${isMobile ? 'text-base' : ''}`}>
+            <Film className={`${isMobile ? 'w-4 h-4' : 'w-5 h-5'} text-[var(--accent)]`} />
+            成片与导出 <span className={`${STYLES.header.subtitle} ${isMobile ? 'hidden' : ''}`}>渲染与导出</span>
           </h2>
         </div>
-        <div className="flex items-center gap-2">
-          <span className={STYLES.header.status}>
+        <div className={`flex items-center gap-2 ${isMobile ? 'w-full justify-end' : ''}`}>
+          <span className={`${STYLES.header.status} ${isMobile ? 'text-[9px]' : ''}`}>
             状态：{progress === 100 ? '已就绪' : '进行中'}
           </span>
         </div>
       </div>
 
       {/* Main Content */}
-      <div className="flex-1 overflow-y-auto p-8 md:p-12">
+      <div className={`flex-1 overflow-y-auto ${isMobile ? 'p-4' : 'p-8 md:p-12'}`}>
         <div className="max-w-6xl mx-auto space-y-8">
           
           {/* Main Status Panel */}

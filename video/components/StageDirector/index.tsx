@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { LayoutGrid, Sparkles, Loader2, AlertCircle, Edit2, Film, MessageSquare, Video as VideoIcon } from 'lucide-react';
+import { useMobileDetect } from '../../hooks/useMobileDetect';
 import {
   ProjectState,
   Shot,
@@ -60,6 +61,7 @@ interface Props {
 
 const StageDirector: React.FC<Props> = ({ project, updateProject, onApiKeyError, onGeneratingChange }) => {
   const { showAlert } = useAlert();
+  const { isMobile } = useMobileDetect();
   const [activeShotId, setActiveShotId] = useState<string | null>(null);
   const [batchProgress, setBatchProgress] = useState<{current: number, total: number, message: string} | null>(null);
   const [previewImage, setPreviewImage] = useState<{url: string, title: string} | null>(null);
@@ -1730,13 +1732,13 @@ const StageDirector: React.FC<Props> = ({ project, updateProject, onApiKeyError,
       )}
 
       {toastMessage && (
-        <div className="fixed left-1/2 top-1/3 z-[9999] w-full max-w-md -translate-x-1/2 rounded-xl border border-[var(--border-secondary)] bg-black/80 px-4 py-3 shadow-2xl backdrop-blur">
+        <div className={`fixed z-[9999] rounded-xl border border-[var(--border-secondary)] bg-black/80 px-4 py-3 shadow-2xl backdrop-blur ${isMobile ? 'left-4 right-4 top-4' : 'left-1/2 top-1/3 w-full max-w-md -translate-x-1/2'}`}>
           <div className="text-xs text-white whitespace-pre-line">{toastMessage}</div>
         </div>
       )}
 
       {/* Toolbar */}
-      <div className="h-16 border-b border-[var(--border-primary)] bg-[var(--bg-elevated)] px-6 flex items-center justify-between shrink-0">
+      <div className={`border-b border-[var(--border-primary)] bg-[var(--bg-elevated)] flex items-center justify-between shrink-0 ${isMobile ? 'h-14 px-3' : 'h-16 px-6'}`}>
         <div className="flex items-center gap-4">
           <h2 className="text-lg font-bold text-[var(--text-primary)] flex items-center gap-3">
             <LayoutGrid className="w-5 h-5 text-[var(--accent)]" />
@@ -1801,10 +1803,10 @@ const StageDirector: React.FC<Props> = ({ project, updateProject, onApiKeyError,
       </div>
 
       {/* Main Content Area */}
-      <div className="flex-1 overflow-hidden flex">
+      <div className={`flex-1 overflow-hidden ${isMobile && activeShotId ? 'relative' : 'flex'}`}>
         {/* Grid View */}
-        <div className={`flex-1 overflow-y-auto p-6 transition-all duration-500 ease-in-out ${activeShotId ? 'border-r border-[var(--border-primary)]' : ''}`}>
-          <div className={`grid gap-4 ${activeShotId ? 'grid-cols-1 md:grid-cols-2 lg:grid-cols-2' : 'grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5'}`}>
+        <div className={`${isMobile && activeShotId ? 'hidden' : 'flex-1'} overflow-y-auto p-6 transition-all duration-500 ease-in-out ${activeShotId ? 'border-r border-[var(--border-primary)]' : ''}`}>
+          <div className={`grid gap-4 ${activeShotId ? 'grid-cols-1 md:grid-cols-2 lg:grid-cols-2' : 'grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5'} ${isMobile ? '!grid-cols-1' : ''}`}>
             {project.shots.map((shot, idx) => (
               <ShotCard
                 key={shot.id}
@@ -1820,149 +1822,151 @@ const StageDirector: React.FC<Props> = ({ project, updateProject, onApiKeyError,
 
         {/* Workbench */}
         {activeShotId && activeShot && (
-          <ShotWorkbench
-            shot={activeShot}
-            shotIndex={activeShotIndex}
-            totalShots={project.shots.length}
-            scriptData={project.scriptData}
-            currentVideoModelId={activeShot.videoModel || DEFAULTS.videoModel}
-            nextShotHasStartFrame={!!project.shots[activeShotIndex + 1]?.keyframes?.find(k => k.type === 'start')?.imageUrl}
-            isAIOptimizing={isAIGenerating}
-            isAIReassessing={isAIReassessing}
-            isSplittingShot={isSplittingShot}
-            onClose={() => setActiveShotId(null)}
-            onPrevious={() => setActiveShotId(project.shots[activeShotIndex - 1].id)}
-            onNext={() => setActiveShotId(project.shots[activeShotIndex + 1].id)}
-            onAIReassessQuality={handleAIReassessQuality}
-            onEditActionSummary={() =>
-              setEditModal({
-                type: 'action',
-                value: activeShot.actionSummary,
-                aiInstruction: '',
-              })
-            }
-            onEditDialogue={() => setEditModal({ type: 'dialogue', value: activeShot.dialogue || '' })}
-            onGenerateAIAction={handleGenerateAIAction}
-            onSplitShot={() => handleSplitShot(activeShot)}
-            onAddCharacter={(charId) => updateShot(activeShot.id, s => ({ ...s, characters: [...s.characters, charId] }))}
-            onRemoveCharacter={(charId) => updateShot(activeShot.id, s => ({
-              ...s,
-              characters: s.characters.filter(id => id !== charId),
-              characterVariations: Object.fromEntries(
-                Object.entries(s.characterVariations || {}).filter(([k]) => k !== charId)
-              )
-            }))}
-            onVariationChange={(charId, varId) => updateShot(activeShot.id, s => ({
-              ...s,
-              characterVariations: { ...(s.characterVariations || {}), [charId]: varId }
-            }))}
-            onSceneChange={(sceneId) => updateShot(activeShot.id, s => ({ ...s, sceneId }))}
-            onAddProp={(propId) => updateShot(activeShot.id, s => ({ ...s, props: [...(s.props || []), propId] }))}
-            onRemoveProp={(propId) => updateShot(activeShot.id, s => ({ ...s, props: (s.props || []).filter(id => id !== propId) }))}
-            onGenerateKeyframe={(type) => handleGenerateKeyframe(activeShot, type)}
-            onUploadKeyframe={(type) => handleUploadKeyframeImage(activeShot, type)}
-            onEditKeyframePrompt={(type, prompt) => setEditModal({ type: 'keyframe', value: prompt, frameType: type })}
-            onOptimizeKeyframeWithAI={(type) => handleOptimizeKeyframeWithAI(type)}
-            onOptimizeBothKeyframes={handleOptimizeBothKeyframes}
-            onCopyPreviousEndFrame={handleCopyPreviousEndFrame}
-            onCopyNextStartFrame={handleCopyNextStartFrame}
-            useAIEnhancement={useAIEnhancement}
-            onToggleAIEnhancement={() => setUseAIEnhancement(!useAIEnhancement)}
-            onGenerateVideo={(aspectRatio, duration, modelId) => handleGenerateVideo(activeShot, aspectRatio, duration, modelId)}
-            onGenerateDubbing={(mode, text, modelId) => handleGenerateDubbing(activeShot, mode, text, modelId)}
-            onClearDubbing={() =>
-              updateShot(activeShot.id, (s) => ({
+          <div className={`${isMobile ? 'absolute inset-0 z-30 w-full' : ''}`}>
+            <ShotWorkbench
+              shot={activeShot}
+              shotIndex={activeShotIndex}
+              totalShots={project.shots.length}
+              scriptData={project.scriptData}
+              currentVideoModelId={activeShot.videoModel || DEFAULTS.videoModel}
+              nextShotHasStartFrame={!!project.shots[activeShotIndex + 1]?.keyframes?.find(k => k.type === 'start')?.imageUrl}
+              isAIOptimizing={isAIGenerating}
+              isAIReassessing={isAIReassessing}
+              isSplittingShot={isSplittingShot}
+              onClose={() => setActiveShotId(null)}
+              onPrevious={() => setActiveShotId(project.shots[activeShotIndex - 1].id)}
+              onNext={() => setActiveShotId(project.shots[activeShotIndex + 1].id)}
+              onAIReassessQuality={handleAIReassessQuality}
+              onEditActionSummary={() =>
+                setEditModal({
+                  type: 'action',
+                  value: activeShot.actionSummary,
+                  aiInstruction: '',
+                })
+              }
+              onEditDialogue={() => setEditModal({ type: 'dialogue', value: activeShot.dialogue || '' })}
+              onGenerateAIAction={handleGenerateAIAction}
+              onSplitShot={() => handleSplitShot(activeShot)}
+              onAddCharacter={(charId) => updateShot(activeShot.id, s => ({ ...s, characters: [...s.characters, charId] }))}
+              onRemoveCharacter={(charId) => updateShot(activeShot.id, s => ({
                 ...s,
-                dubbing: undefined,
-              }))
-            }
-            onVideoModelChange={(modelId) => {
-              const model = getModelById(modelId);
-              const lines = [
-                `已切换视频模型：${model?.name || modelId}`,
-                model?.description
-              ].filter(Boolean);
-              setToastMessage(lines.join('\n'));
-              updateShot(activeShot.id, s => ({
+                characters: s.characters.filter(id => id !== charId),
+                characterVariations: Object.fromEntries(
+                  Object.entries(s.characterVariations || {}).filter(([k]) => k !== charId)
+                )
+              }))}
+              onVariationChange={(charId, varId) => updateShot(activeShot.id, s => ({
                 ...s,
-                videoModel: modelId as any
-              }));
-            }}
-            videoInputMode={activeShot.videoInputMode}
-            onVideoInputModeChange={(mode) =>
-              updateShot(activeShot.id, (s) => ({
-                ...s,
-                videoInputMode: mode,
-              }))
-            }
-            onEditVideoPrompt={() => {
-              // 如果videoPrompt不存在，动态生成一个
-              let promptValue = activeShot.interval?.videoPrompt;
-              if (!promptValue) {
-                const selectedModelInput = activeShot.videoModel || DEFAULTS.videoModel;
-                const selectedModel = resolveVideoModelRouting(selectedModelInput).normalizedModelId;
-                const projectLanguage = project.language || project.scriptData?.language || '中文';
-                const visualStyle = project.visualStyle || project.scriptData?.visualStyle || 'live-action';
-                const promptDuration =
-                  Number(activeShot.interval?.duration) ||
-                  getModelDefaultDuration(selectedModel) ||
-                  Number(project.scriptData?.planningShotDuration) ||
-                  8;
-                const startKf = activeShot.keyframes?.find(k => k.type === 'start');
-                const endKf = activeShot.keyframes?.find(k => k.type === 'end');
-                const videoInputMode = activeShot.videoInputMode || getRecommendedVideoInputMode(selectedModel);
-                const routedFrames = routeVideoFrameInputs(
-                  selectedModel,
-                  startKf?.imageUrl,
-                  endKf?.imageUrl,
-                  videoInputMode
-                );
-                // 首帧等于九宫格图 + 已选择网格模式时触发网格分镜提示词
-                const isNineGridMode = (
-                  videoInputMode === 'storyboard-grid' &&
+                characterVariations: { ...(s.characterVariations || {}), [charId]: varId }
+              }))}
+              onSceneChange={(sceneId) => updateShot(activeShot.id, s => ({ ...s, sceneId }))}
+              onAddProp={(propId) => updateShot(activeShot.id, s => ({ ...s, props: [...(s.props || []), propId] }))}
+              onRemoveProp={(propId) => updateShot(activeShot.id, s => ({ ...s, props: (s.props || []).filter(id => id !== propId) }))}
+              onGenerateKeyframe={(type) => handleGenerateKeyframe(activeShot, type)}
+              onUploadKeyframe={(type) => handleUploadKeyframeImage(activeShot, type)}
+              onEditKeyframePrompt={(type, prompt) => setEditModal({ type: 'keyframe', value: prompt, frameType: type })}
+              onOptimizeKeyframeWithAI={(type) => handleOptimizeKeyframeWithAI(type)}
+              onOptimizeBothKeyframes={handleOptimizeBothKeyframes}
+              onCopyPreviousEndFrame={handleCopyPreviousEndFrame}
+              onCopyNextStartFrame={handleCopyNextStartFrame}
+              useAIEnhancement={useAIEnhancement}
+              onToggleAIEnhancement={() => setUseAIEnhancement(!useAIEnhancement)}
+              onGenerateVideo={(aspectRatio, duration, modelId) => handleGenerateVideo(activeShot, aspectRatio, duration, modelId)}
+              onGenerateDubbing={(mode, text, modelId) => handleGenerateDubbing(activeShot, mode, text, modelId)}
+              onClearDubbing={() =>
+                updateShot(activeShot.id, (s) => ({
+                  ...s,
+                  dubbing: undefined,
+                }))
+              }
+              onVideoModelChange={(modelId) => {
+                const model = getModelById(modelId);
+                const lines = [
+                  `已切换视频模型：${model?.name || modelId}`,
+                  model?.description
+                ].filter(Boolean);
+                setToastMessage(lines.join('\n'));
+                updateShot(activeShot.id, s => ({
+                  ...s,
+                  videoModel: modelId as any
+                }));
+              }}
+              videoInputMode={activeShot.videoInputMode}
+              onVideoInputModeChange={(mode) =>
+                updateShot(activeShot.id, (s) => ({
+                  ...s,
+                  videoInputMode: mode,
+                }))
+              }
+              onEditVideoPrompt={() => {
+                // 如果videoPrompt不存在，动态生成一个
+                let promptValue = activeShot.interval?.videoPrompt;
+                if (!promptValue) {
+                  const selectedModelInput = activeShot.videoModel || DEFAULTS.videoModel;
+                  const selectedModel = resolveVideoModelRouting(selectedModelInput).normalizedModelId;
+                  const projectLanguage = project.language || project.scriptData?.language || '中文';
+                  const visualStyle = project.visualStyle || project.scriptData?.visualStyle || 'live-action';
+                  const promptDuration =
+                    Number(activeShot.interval?.duration) ||
+                    getModelDefaultDuration(selectedModel) ||
+                    Number(project.scriptData?.planningShotDuration) ||
+                    8;
+                  const startKf = activeShot.keyframes?.find(k => k.type === 'start');
+                  const endKf = activeShot.keyframes?.find(k => k.type === 'end');
+                  const videoInputMode = activeShot.videoInputMode || getRecommendedVideoInputMode(selectedModel);
+                  const routedFrames = routeVideoFrameInputs(
+                    selectedModel,
+                    startKf?.imageUrl,
+                    endKf?.imageUrl,
+                    videoInputMode
+                  );
+                  // 首帧等于九宫格图 + 已选择网格模式时触发网格分镜提示词
+                  const isNineGridMode = (
+                    videoInputMode === 'storyboard-grid' &&
+                    activeShot.nineGrid?.status === 'completed' &&
+                    activeShot.nineGrid?.imageUrl &&
+                    startKf?.imageUrl === activeShot.nineGrid.imageUrl
+                  );
+                  promptValue = buildVideoPrompt(
+                    activeShot.actionSummary,
+                    activeShot.cameraMovement,
+                    selectedModel,
+                    projectLanguage,
+                    visualStyle,
+                    isNineGridMode ? activeShot.nineGrid : undefined,
+                    promptDuration,
+                    {
+                      hasStartFrame: !!routedFrames.startImage,
+                      hasEndFrame: !!routedFrames.endImage,
+                    },
+                    promptTemplates
+                  );
+                }
+                const editProjectLanguage = project.language || project.scriptData?.language || '中文';
+                const editStartKf = activeShot.keyframes?.find(k => k.type === 'start');
+                const editVideoInputMode = activeShot.videoInputMode || getRecommendedVideoInputMode(activeShot.videoModel || DEFAULTS.videoModel);
+                const editIsNineGridMode = (
+                  editVideoInputMode === 'storyboard-grid' &&
                   activeShot.nineGrid?.status === 'completed' &&
                   activeShot.nineGrid?.imageUrl &&
-                  startKf?.imageUrl === activeShot.nineGrid.imageUrl
+                  editStartKf?.imageUrl === activeShot.nineGrid.imageUrl
                 );
-                promptValue = buildVideoPrompt(
-                  activeShot.actionSummary,
-                  activeShot.cameraMovement,
-                  selectedModel,
-                  projectLanguage,
-                  visualStyle,
-                  isNineGridMode ? activeShot.nineGrid : undefined,
-                  promptDuration,
-                  {
-                    hasStartFrame: !!routedFrames.startImage,
-                    hasEndFrame: !!routedFrames.endImage,
-                  },
-                  promptTemplates
-                );
-              }
-              const editProjectLanguage = project.language || project.scriptData?.language || '中文';
-              const editStartKf = activeShot.keyframes?.find(k => k.type === 'start');
-              const editVideoInputMode = activeShot.videoInputMode || getRecommendedVideoInputMode(activeShot.videoModel || DEFAULTS.videoModel);
-              const editIsNineGridMode = (
-                editVideoInputMode === 'storyboard-grid' &&
-                activeShot.nineGrid?.status === 'completed' &&
-                activeShot.nineGrid?.imageUrl &&
-                editStartKf?.imageUrl === activeShot.nineGrid.imageUrl
-              );
-              if (editIsNineGridMode && promptValue) {
-                const panelCountForGuard = activeShot.nineGrid?.layout?.panelCount || activeShot.nineGrid?.panels?.length || 9;
-                promptValue = ensureNineGridVideoPromptGuardrails(promptValue, panelCountForGuard, editProjectLanguage, promptTemplates);
-              }
-              setEditModal({ 
-                type: 'video', 
-                value: promptValue
-              });
-            }}
-            onImageClick={(url, title) => setPreviewImage({ url, title })}
-            onGenerateNineGrid={(panelCount) => handleGenerateNineGrid(activeShot, panelCount)}
-            nineGrid={activeShot.nineGrid}
-            onSelectNineGridPanel={handleSelectNineGridPanel}
-            onShowNineGrid={() => setShowNineGrid(true)}
-          />
+                if (editIsNineGridMode && promptValue) {
+                  const panelCountForGuard = activeShot.nineGrid?.layout?.panelCount || activeShot.nineGrid?.panels?.length || 9;
+                  promptValue = ensureNineGridVideoPromptGuardrails(promptValue, panelCountForGuard, editProjectLanguage, promptTemplates);
+                }
+                setEditModal({ 
+                  type: 'video', 
+                  value: promptValue
+                });
+              }}
+              onImageClick={(url, title) => setPreviewImage({ url, title })}
+              onGenerateNineGrid={(panelCount) => handleGenerateNineGrid(activeShot, panelCount)}
+              nineGrid={activeShot.nineGrid}
+              onSelectNineGridPanel={handleSelectNineGridPanel}
+              onShowNineGrid={() => setShowNineGrid(true)}
+            />
+          </div>
         )}
       </div>
 

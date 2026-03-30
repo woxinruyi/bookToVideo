@@ -1,6 +1,26 @@
 /**
- * 视频生成服务
- * 包含同步（chat/completions）和异步（/v1/videos、任务接口）模式
+ * @fileoverview 视频生成服务 - 支持同步和异步视频生成
+ * @module services/ai/videoService
+ * @author AI Director Team
+ * 
+ * @description
+ * 提供完整的视频生成能力，支持多种视频模型：
+ * 1. Sora-2 - OpenAI的文本/图像到视频模型
+ * 2. Veo 3.1-fast - Google的双帧视频生成
+ * 3. 豆包视频模型 - 字节跳动的视频生成
+ * 
+ * 生成模式：
+ * - 异步模式：任务创建 -> 轮询状态 -> 视频下载
+ * - 同步模式：通过chat/completions直接生成
+ * 
+ * @supportedModels
+ * - sora-2 (OpenAI) - 单帧输入，高质量
+ * - doubao-seedance-1-5-pro (字节/豆包) - 种子视频输入
+ * - veo_3_1-fast (Google) - 双帧输入，首尾帧模式
+ * 
+ * @dependencies
+ * - apiCore: API核心工具
+ * - errorMessageService: 错误消息本地化
  */
 
 import { AspectRatio, VideoDuration } from "../../types";
@@ -17,19 +37,43 @@ import {
 } from './apiCore';
 import { toFriendlyModerationMessage } from '../errorMessageService';
 
+/** 火山引擎任务接口默认端点 */
 const VOLCENGINE_TASK_DEFAULT_ENDPOINT = '/api/v3/contents/generations/tasks';
+
+/** 火山引擎默认模型 */
 const VOLCENGINE_DEFAULT_MODEL = 'doubao-seedance-1-5-pro-251215';
+
+/** Sora兼容视频模型列表 */
 const SORA_COMPATIBLE_VIDEO_MODELS = new Set([
   'sora-2',
   'doubao-seedance-1-5-pro',
 ]);
 
+/**
+ * 检查是否为Sora兼容视频模型
+ * 
+ * @param {string} modelName - 模型名称
+ * @returns {boolean} 是否兼容
+ */
 const isSoraCompatibleVideoModel = (modelName: string): boolean =>
   SORA_COMPATIBLE_VIDEO_MODELS.has((modelName || '').trim().toLowerCase());
 
+/**
+ * 转换视频错误消息为友好格式
+ * 
+ * @param {string} message - 原始错误消息
+ * @returns {string} 友好格式消息
+ */
 const toFriendlyVideoErrorMessage = (message: string): string =>
   toFriendlyModerationMessage(message) || message;
 
+/**
+ * 映射横竖屏比例到火山引擎格式
+ * 
+ * @param {AspectRatio} aspectRatio - 横竖屏比例
+ * @param {boolean} hasImageInput - 是否有图片输入
+ * @returns {'16:9'|'9:16'|'adaptive'} 火山引擎比例
+ */
 const mapVolcengineRatio = (
   aspectRatio: AspectRatio,
   hasImageInput: boolean
@@ -38,6 +82,15 @@ const mapVolcengineRatio = (
   return aspectRatio === '9:16' ? '9:16' : '16:9';
 };
 
+/**
+ * 尝试将视频URL转换为base64
+ * 
+ * 失败时回退到原始URL，避免因CORS导致整个生成失败。
+ * 
+ * @param {string} videoUrl - 视频URL
+ * @param {string} label - 标签（用于日志）
+ * @returns {Promise<string>} base64或原始URL
+ */
 const tryConvertVideoUrlToBase64 = async (
   videoUrl: string,
   label: string
@@ -296,12 +349,25 @@ const generateVideoAsync = async (
   throw new Error('下载视频失败：已达最大重试次数');
 };
 
+/**
+ * 规范化端点路径
+ * 
+ * @param {string} [endpoint] - 原始端点
+ * @param {string} [fallback] - 回退端点
+ * @returns {string} 规范化后的端点
+ */
 const normalizeEndpoint = (endpoint?: string, fallback: string = VOLCENGINE_TASK_DEFAULT_ENDPOINT): string => {
   const normalized = (endpoint || fallback).trim();
   if (!normalized) return fallback;
   return normalized.startsWith('/') ? normalized : `/${normalized}`;
 };
 
+/**
+ * 安全解析JSON响应
+ * 
+ * @param {Response} response - Fetch响应对象
+ * @returns {Promise<any|null>} 解析后的数据或null
+ */
 const safeJsonParse = async (response: Response): Promise<any | null> => {
   try {
     return await response.json();
@@ -310,10 +376,25 @@ const safeJsonParse = async (response: Response): Promise<any | null> => {
   }
 };
 
+/**
+ * 获取嵌套对象值
+ * 
+ * @param {any} obj - 对象
+ * @param {string} path - 点分隔的路径
+ * @returns {any} 路径对应的值
+ */
 const getNestedValue = (obj: any, path: string): any => {
   return path.split('.').reduce((acc, key) => acc?.[key], obj);
 };
 
+/**
+ * 从任务响应中提取视频URL
+ * 
+ * 尝试多种可能的路径，兼容不同API格式。
+ * 
+ * @param {any} payload - 任务响应数据
+ * @returns {string|null} 视频URL或null
+ */
 const extractVideoUrlFromTaskPayload = (payload: any): string | null => {
   const candidatePaths = [
     'content.video_url',
@@ -484,7 +565,20 @@ const generateVideoVolcengineTask = async (
 
 /**
  * 生成视频
- * 支持同步（chat/completions）和异步（/v1/videos、任务接口）两种模式
+ * 
+ * 统一视频生成入口，自动选择：
+ * - 火山引擎任务模式
+ * - 异步视频生成（Sora-2/Veo）
+ * - 同步视频生成
+ * 
+ * @param {string} prompt - 视频提示词
+ * @param {string} [startImageBase64] - 首帧图片base64
+ * @param {string} [endImageBase64] - 尾帧图片base64（部分模型不支持）
+ * @param {string} [model='sora-2'] - 视频模型名称
+ * @param {AspectRatio} [aspectRatio='16:9'] - 横竖屏比例
+ * @param {VideoDuration} [duration=8] - 视频时长（秒）
+ * @returns {Promise<string>} 视频base64或URL
+ * @throws {Error} 生成失败时抛出
  */
 export const generateVideo = async (
   prompt: string,

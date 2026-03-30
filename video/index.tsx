@@ -12,6 +12,7 @@ import { BrowserRouter } from 'react-router-dom';
 import App from './App';
 import { AlertProvider } from './components/GlobalAlert';
 import { ThemeProvider } from './contexts/ThemeContext';
+import './mobile.css';
 import { OFFICIAL_WEBSITE_URL, CREATIVE_HOME_URL, APP_VERSION, COMPANY_NAME } from './constants/links';
 
 console.log(

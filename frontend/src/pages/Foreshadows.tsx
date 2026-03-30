@@ -74,6 +74,9 @@ export default function Foreshadows() {
   const tableContainerRef = useRef<HTMLDivElement>(null);
   const [tableScrollY, setTableScrollY] = useState<number>(400);
   const { token } = theme.useToken();
+  
+  // 移动端检测
+  const [isMobile, setIsMobile] = useState(window.innerWidth <= 768);
 
   // 加载伏笔列表
   const loadForeshadows = useCallback(async () => {
@@ -166,6 +169,16 @@ export default function Foreshadows() {
       clearTimeout(timer);
     };
   }, [stats]); // stats 变化时重新计算（因为统计卡片高度可能变化）
+
+  // 监听窗口大小变化 - 移动端检测
+  useEffect(() => {
+    const handleResize = () => {
+      setIsMobile(window.innerWidth <= 768);
+    };
+
+    window.addEventListener('resize', handleResize);
+    return () => window.removeEventListener('resize', handleResize);
+  }, []);
 
   useEffect(() => {
     if (chapters.length > 0) {
@@ -501,42 +514,46 @@ export default function Foreshadows() {
     <div style={{ height: '100%', display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
       {/* 统计卡片 */}
       {stats && (
-        <Row gutter={16} style={{ marginBottom: 16 }}>
-          <Col span={3}>
+        <Row gutter={isMobile ? 8 : 16} style={{ marginBottom: 16 }}>
+          <Col span={isMobile ? 8 : 3}>
             <Card size="small">
-              <Statistic title="总计" value={stats.total} />
+              <Statistic title={isMobile ? "总计" : "总计"} value={stats.total} valueStyle={{ fontSize: isMobile ? 18 : 24 }} />
             </Card>
           </Col>
-          <Col span={3}>
+          <Col span={isMobile ? 8 : 3}>
             <Card size="small">
-              <Statistic title="待埋入" value={stats.pending} valueStyle={{ color: token.colorTextSecondary }} />
+              <Statistic title={isMobile ? "待埋入" : "待埋入"} value={stats.pending} valueStyle={{ color: token.colorTextSecondary, fontSize: isMobile ? 18 : 24 }} />
             </Card>
           </Col>
-          <Col span={3}>
+          <Col span={isMobile ? 8 : 3}>
             <Card size="small">
-              <Statistic title="已埋入" value={stats.planted} valueStyle={{ color: token.colorSuccess }} />
+              <Statistic title={isMobile ? "已埋入" : "已埋入"} value={stats.planted} valueStyle={{ color: token.colorSuccess, fontSize: isMobile ? 18 : 24 }} />
             </Card>
           </Col>
-          <Col span={3}>
-            <Card size="small">
-              <Statistic title="已回收" value={stats.resolved} valueStyle={{ color: token.colorPrimary }} />
-            </Card>
-          </Col>
-          <Col span={3}>
-            <Card size="small">
-              <Statistic title="长线伏笔" value={stats.long_term_count} valueStyle={{ color: token.colorInfo }} />
-            </Card>
-          </Col>
-          <Col span={3}>
-            <Card size="small">
-              <Statistic 
-                title="超期未回收" 
-                value={stats.overdue_count} 
-                valueStyle={{ color: stats.overdue_count > 0 ? token.colorError : token.colorTextSecondary }}
-                prefix={stats.overdue_count > 0 ? <WarningOutlined /> : null}
-              />
-            </Card>
-          </Col>
+          {!isMobile && (
+            <>
+              <Col span={3}>
+                <Card size="small">
+                  <Statistic title="已回收" value={stats.resolved} valueStyle={{ color: token.colorPrimary }} />
+                </Card>
+              </Col>
+              <Col span={3}>
+                <Card size="small">
+                  <Statistic title="长线伏笔" value={stats.long_term_count} valueStyle={{ color: token.colorInfo }} />
+                </Card>
+              </Col>
+              <Col span={3}>
+                <Card size="small">
+                  <Statistic 
+                    title="超期未回收" 
+                    value={stats.overdue_count} 
+                    valueStyle={{ color: stats.overdue_count > 0 ? token.colorError : token.colorTextSecondary }}
+                    prefix={stats.overdue_count > 0 ? <WarningOutlined /> : null}
+                  />
+                </Card>
+              </Col>
+            </>
+          )}
         </Row>
       )}
 
@@ -566,14 +583,15 @@ export default function Foreshadows() {
       />
 
       {/* 工具栏 */}
-      <div style={{ marginBottom: 16, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-        <Space>
+      <div style={{ marginBottom: 16, display: 'flex', justifyContent: 'space-between', alignItems: isMobile ? 'flex-start' : 'center', flexDirection: isMobile ? 'column' : 'row', gap: isMobile ? 8 : 0 }}>
+        <Space wrap size={isMobile ? 'small' : 'middle'}>
           <Select
             placeholder="状态筛选"
             allowClear
-            style={{ width: 120 }}
+            style={{ width: isMobile ? 100 : 120 }}
             value={statusFilter}
             onChange={setStatusFilter}
+            size={isMobile ? 'small' : 'middle'}
           >
             {Object.entries(STATUS_CONFIG).map(([key, config]) => (
               <Option key={key} value={key}>{config.label}</Option>
@@ -582,30 +600,34 @@ export default function Foreshadows() {
           <Select
             placeholder="分类筛选"
             allowClear
-            style={{ width: 100 }}
+            style={{ width: isMobile ? 90 : 100 }}
             value={categoryFilter}
             onChange={setCategoryFilter}
+            size={isMobile ? 'small' : 'middle'}
           >
             {Object.entries(CATEGORY_CONFIG).map(([key, config]) => (
               <Option key={key} value={key}>{config.label}</Option>
             ))}
           </Select>
-          <Select
-            placeholder="来源筛选"
-            allowClear
-            style={{ width: 100 }}
-            value={sourceFilter}
-            onChange={setSourceFilter}
-          >
-            <Option value="analysis">分析</Option>
-            <Option value="manual">手动</Option>
-          </Select>
+          {!isMobile && (
+            <Select
+              placeholder="来源筛选"
+              allowClear
+              style={{ width: 100 }}
+              value={sourceFilter}
+              onChange={setSourceFilter}
+            >
+              <Option value="analysis">分析</Option>
+              <Option value="manual">手动</Option>
+            </Select>
+          )}
         </Space>
-        <Space>
+        <Space wrap size={isMobile ? 'small' : 'middle'}>
           <Tooltip title="刷新列表">
             <Button
               icon={<ReloadOutlined spin={loading} />}
               onClick={loadForeshadows}
+              size={isMobile ? 'small' : 'middle'}
             />
           </Tooltip>
           <Dropdown
@@ -621,14 +643,15 @@ export default function Foreshadows() {
             }}
             placement="bottomRight"
           >
-            <Button icon={<MoreOutlined />}>更多</Button>
+            <Button icon={<MoreOutlined />} size={isMobile ? 'small' : 'middle'}>{isMobile ? '' : '更多'}</Button>
           </Dropdown>
           <Button
             type="primary"
             icon={<PlusOutlined />}
             onClick={() => openEditModal()}
+            size={isMobile ? 'small' : 'middle'}
           >
-            添加伏笔
+            {isMobile ? '添加' : '添加伏笔'}
           </Button>
         </Space>
       </div>
@@ -650,10 +673,11 @@ export default function Foreshadows() {
           rowKey="id"
           loading={loading}
           pagination={false}
-          scroll={{ y: tableScrollY }}
+          scroll={{ y: tableScrollY, x: isMobile ? 'max-content' : undefined }}
           locale={{
             emptyText: <Empty description="暂无伏笔，点击右上角添加" />,
           }}
+          size={isMobile ? 'small' : 'middle'}
         />
       </div>
 
@@ -677,9 +701,11 @@ export default function Foreshadows() {
               setPageSize(size);
             }
           }}
-          showSizeChanger
+          showSizeChanger={!isMobile}
           showTotal={(total) => `共 ${total} 条`}
-          showQuickJumper
+          showQuickJumper={!isMobile}
+          simple={isMobile}
+          size={isMobile ? 'small' : 'default'}
         />
       </div>
 

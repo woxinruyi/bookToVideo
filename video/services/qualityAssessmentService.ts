@@ -1,10 +1,49 @@
 import { ScriptData, Shot, ShotQualityAssessment, QualityCheck } from '../types';
 import { findSceneByIdCompat } from './storyboardIdUtils';
 
+/**
+ * @fileoverview 质量评估服务 - 分镜就绪度评估
+ * @module services/qualityAssessmentService
+ * @author AI Director Team
+ * 
+ * @description
+ * 评估分镜的视频生成就绪度，从多个维度打分：
+ * 1. Prompt Readiness - 提示词完备度（起始/结束/视频提示词长度）
+ * 2. Asset Coverage - 资产覆盖率（场景/角色/道具参考图）
+ * 3. Continuity - 连续性（动作连贯性）
+ * 4. Complexity - 复杂度（提示词信息密度）
+ * 
+ * @scoringWeights
+ * - prompt-readiness: 30% - 提示词完整性
+ * - asset-coverage: 20% - 资产参考图覆盖率
+ * - continuity: 20% - 镜头连续性
+ * - complexity: 30% - 提示词复杂度
+ * 
+ * @thresholds
+ * - passed: score >= 70
+ * - warning: 50 <= score < 70
+ * - failed: score < 50
+ */
+
+/** 质量评估schema版本 */
 const QUALITY_SCHEMA_VERSION = 1;
 
+/**
+ * 数值限制函数
+ * 
+ * @param {number} value - 输入值
+ * @param {number} min - 最小值
+ * @param {number} max - 最大值
+ * @returns {number} 限制后的值
+ */
 const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(max, value));
 
+/**
+ * 检查模型是否支持尾帧
+ * 
+ * @param {string} [modelId] - 模型ID
+ * @returns {boolean} 是否支持尾帧
+ */
 const resolveSupportsEndFrame = (modelId?: string): boolean => {
   const id = (modelId || '').toLowerCase();
   if (!id) return false;
@@ -12,6 +51,16 @@ const resolveSupportsEndFrame = (modelId?: string): boolean => {
   return true;
 };
 
+/**
+ * 创建质量检查项
+ * 
+ * @param {string} key - 检查项键
+ * @param {string} label - 显示标签
+ * @param {number} score - 分数 (0-100)
+ * @param {number} weight - 权重
+ * @param {string} [details] - 详细说明
+ * @returns {QualityCheck} 质量检查项
+ */
 const pickCheck = (
   key: string,
   label: string,
@@ -27,6 +76,18 @@ const pickCheck = (
   details,
 });
 
+/**
+ * 评估提示词就绪度
+ * 
+ * 评分规则：
+ * - 起始提示词45分 (>=40字符得45，16-39得30，1-15得15)
+ * - 结束提示词25分 (>=30字符得25，1-29得10)
+ * - 视频提示词20分 (>=30字符得20，1-29得10)
+ * - 动作摘要10分 (>=12字符得10)
+ * 
+ * @param {Shot} shot - 分镜数据
+ * @returns {QualityCheck} 提示词就绪度评分
+ */
 const evaluatePromptReadiness = (shot: Shot): QualityCheck => {
   const startPrompt = shot.keyframes?.find((frame) => frame.type === 'start')?.visualPrompt?.trim() || '';
   const endPrompt = shot.keyframes?.find((frame) => frame.type === 'end')?.visualPrompt?.trim() || '';
@@ -66,6 +127,15 @@ const evaluatePromptReadiness = (shot: Shot): QualityCheck => {
   );
 };
 
+/**
+ * 评估资产覆盖率
+ * 
+ * 检查场景、角色、道具是否有参考图。
+ * 
+ * @param {Shot} shot - 分镜数据
+ * @param {ScriptData} [scriptData] - 剧本数据
+ * @returns {QualityCheck} 资产覆盖率评分
+ */
 const evaluateAssetCoverage = (shot: Shot, scriptData?: ScriptData | null): QualityCheck => {
   if (!scriptData) {
     return pickCheck(

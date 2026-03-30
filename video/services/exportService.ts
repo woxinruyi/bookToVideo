@@ -2,27 +2,67 @@ import { ProjectState } from '../types';
 import { dataUrlToBlob, isOpfsVideoRef, isVideoDataUrl, resolveVideoToBlob } from './videoStorageService';
 import { fetchMediaWithCorsFallback } from './mediaFetchService';
 
+/**
+ * @fileoverview 导出服务 - 主视频和分镜导出
+ * @module services/exportService
+ * @author AI Director Team
+ * 
+ * @description
+ * 提供视频导出功能：
+ * 1. 主视频导出 - 将所有分镜视频合并为一个完整视频
+ * 2. 分镜ZIP导出 - 导出所有分镜视频和配音的压缩包
+ * 
+ * @exportModes
+ * - 'master-video': 导出完整视频（支持浏览器端拼接）
+ * - 'segments-zip': 导出分镜片段压缩包
+ * 
+ * @videoQualityPresets
+ * - economy: 24fps, 4Mbps - 快速导出，较小文件
+ * - balanced: 30fps, 8Mbps - 平衡质量（默认）
+ * - pro: 30fps, 14Mbps - 专业质量
+ * 
+ * @dependencies
+ * - videoStorageService: 视频存储和Blob转换
+ * - mediaFetchService: 媒体获取和CORS回退
+ */
+
+/** 进度报告回调 */
 type ProgressReporter = (phase: string, progress: number) => void;
 
+/** 主视频格式定义 */
 interface MasterVideoFormat {
   mimeType: string;
   extension: string;
 }
 
+/** 主视频导出模式 */
 export type MasterExportMode = 'master-video' | 'segments-zip';
+
+/** 主视频质量级别 */
 export type MasterVideoQuality = 'economy' | 'balanced' | 'pro';
 
+/** 主视频质量预设 */
 interface MasterQualityPreset {
   fps: number;
   videoBitsPerSecond: number;
   label: string;
 }
 
+/**
+ * 主视频导出选项
+ */
 export interface MasterExportOptions {
+  /** 导出模式 */
   mode?: MasterExportMode;
+  /** 视频质量 */
   quality?: MasterVideoQuality;
 }
 
+/**
+ * 质量预设配置
+ * 
+ * 不同质量级别的编码参数。
+ */
 const MASTER_QUALITY_PRESETS: Record<MasterVideoQuality, MasterQualityPreset> = {
   economy: {
     fps: 24,
@@ -41,12 +81,20 @@ const MASTER_QUALITY_PRESETS: Record<MasterVideoQuality, MasterQualityPreset> = 
   },
 };
 
+/** 视频格式优先级列表 */
 const MASTER_VIDEO_FORMATS: MasterVideoFormat[] = [
   { mimeType: 'video/webm;codecs=vp9,opus', extension: 'webm' },
   { mimeType: 'video/webm;codecs=vp8,opus', extension: 'webm' },
   { mimeType: 'video/webm', extension: 'webm' },
 ];
 
+/**
+ * 检查是否支持视频拼接
+ * 
+ * 检测浏览器是否支持 Canvas captureStream 和 MediaRecorder。
+ * 
+ * @returns {boolean} 是否支持
+ */
 const canStitchMasterVideo = (): boolean => {
   if (typeof window === 'undefined') return false;
   if (typeof document === 'undefined') return false;
@@ -55,6 +103,13 @@ const canStitchMasterVideo = (): boolean => {
   return typeof canvas.captureStream === 'function';
 };
 
+/**
+ * 选择支持的视频格式
+ * 
+ * 根据浏览器 MediaRecorder 支持情况选择合适的格式。
+ * 
+ * @returns {MasterVideoFormat|null} 支持的格式或null
+ */
 const pickMasterVideoFormat = (): MasterVideoFormat | null => {
   if (typeof MediaRecorder === 'undefined') return null;
   for (const format of MASTER_VIDEO_FORMATS) {
@@ -65,10 +120,22 @@ const pickMasterVideoFormat = (): MasterVideoFormat | null => {
   return null;
 };
 
+/**
+ * 创建项目标题（文件名用）
+ * 
+ * @param {ProjectState} project - 项目状态
+ * @returns {string} 项目标题
+ */
 const createProjectTitle = (project: ProjectState): string => (
   project.scriptData?.title || project.title || 'master'
 );
 
+/**
+ * 推断配音文件扩展名
+ * 
+ * @param {ProjectState['shots'][number]} shot - 分镜数据
+ * @returns {'wav'|'mp3'} 文件扩展名
+ */
 const inferDubbingExtension = (shot: ProjectState['shots'][number]): 'wav' | 'mp3' => {
   const configured = shot.dubbing?.outputFormat;
   if (configured === 'wav' || configured === 'mp3') {
@@ -92,8 +159,12 @@ const inferDubbingExtension = (shot: ProjectState['shots'][number]): 'wav' | 'mp
 };
 
 /**
- * Download one media input and normalize it to Blob.
- * Supports remote URL, data URL, and OPFS-backed references.
+ * 下载单个媒体文件
+ * 
+ * 支持远程URL、Data URL和OPFS存储的视频。
+ * 
+ * @param {string} urlOrBase64 - URL或base64数据
+ * @returns {Promise<Blob>} 文件Blob
  */
 async function downloadFile(urlOrBase64: string): Promise<Blob> {
   if (isVideoDataUrl(urlOrBase64) || isOpfsVideoRef(urlOrBase64)) {
@@ -356,11 +427,90 @@ const stitchVideoBlobsToMaster = async (
   };
 };
 
-const downloadMasterVideoAsZip = async (
+/**
+ * 导出主视频
+ * 
+ * 将所有分镜视频拼接为一个完整的MP4文件。
+ * 使用 Canvas + MediaRecorder 在浏览器端完成拼接。
+ * 
+ * @param {ProjectState} project - 项目状态
+ * @param {MasterVideoQuality} [quality='balanced'] - 视频质量
+ * @param {ProgressReporter} [onProgress] - 进度回调
+ * @returns {Promise<Blob>} 视频Blob
+ * @throws {Error} 浏览器不支持或导出失败时抛出
+ */
+export async function exportMasterVideo(
+  project: ProjectState,
+  quality: MasterVideoQuality = 'balanced',
+  onProgress?: ProgressReporter
+): Promise<Blob> {
+  try {
+    const mode = 'master-video';
+    const completedShots = project.shots.filter(shot => shot.interval?.videoUrl);
+    
+    if (completedShots.length === 0) {
+      throw new Error('No video segments available for export');
+    }
+
+    onProgress?.('Downloading video segments...', 5);
+    const videoBlobs: Blob[] = [];
+    for (let i = 0; i < completedShots.length; i++) {
+      const shot = completedShots[i];
+      const videoUrl = shot.interval!.videoUrl!;
+      const videoBlob = await downloadFile(videoUrl);
+      videoBlobs.push(videoBlob);
+
+      const progress = 5 + Math.round(((i + 1) / completedShots.length) * 40);
+      onProgress?.(`Downloading (${i + 1}/${completedShots.length})...`, progress);
+    }
+
+    if (!canStitchMasterVideo()) {
+      await downloadMasterVideoAsZip(project, completedShots, onProgress);
+      onProgress?.('Completed (exported segments ZIP)', 100);
+      return;
+    }
+
+    try {
+      const stitched = await stitchVideoBlobsToMaster(videoBlobs, quality, onProgress);
+      onProgress?.('Building master file...', 95);
+
+      const url = URL.createObjectURL(stitched.blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${createProjectTitle(project)}_master.${stitched.extension}`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+
+      onProgress?.('Completed!', 100);
+      return stitched.blob;
+    } catch (stitchError) {
+      console.warn('Master stitch failed, fallback to segments ZIP export:', stitchError);
+      await downloadMasterVideoAsZip(project, completedShots, onProgress);
+      onProgress?.('Completed (exported segments ZIP)', 100);
+    }
+  } catch (error) {
+    console.error('Master export failed:', error);
+    throw error;
+  }
+}
+
+/**
+ * 导出分镜片段ZIP
+ * 
+ * 下载所有分镜视频、配音和关键帧图片，打包为ZIP。
+ * 
+ * @param {ProjectState} project - 项目状态
+ * @param {ProgressReporter} [onProgress] - 进度回调
+ * @returns {Promise<void>}
+ * @throws {Error} 无可用资源或下载失败时抛出
+ */
+export async function downloadMasterVideoAsZip(
   project: ProjectState,
   completedShots: ProjectState['shots'],
   onProgress?: ProgressReporter
-): Promise<void> => {
+): Promise<void> {
   onProgress?.('Environment does not support single-file stitch. Exporting segments ZIP...', 50);
 
   const JSZip = (await import('jszip')).default;
@@ -403,81 +553,15 @@ const downloadMasterVideoAsZip = async (
   a.click();
   document.body.removeChild(a);
   URL.revokeObjectURL(url);
-};
-
-/**
- * Export timeline videos.
- * `master-video`: stitch all segments into one master file.
- * `segments-zip`: package all rendered segments into ZIP.
- */
-export async function downloadMasterVideo(
-  project: ProjectState,
-  onProgress?: (phase: string, progress: number) => void,
-  options?: MasterExportOptions
-): Promise<void> {
-  try {
-    const mode = options?.mode || 'master-video';
-    const quality = options?.quality || 'balanced';
-
-    // 1. Collect completed shots that already have video output.
-    const completedShots = project.shots.filter(shot => shot.interval?.videoUrl);
-    
-    if (completedShots.length === 0) {
-      throw new Error('No video segments available for export');
-    }
-
-    if (mode === 'segments-zip') {
-      await downloadMasterVideoAsZip(project, completedShots, onProgress);
-      onProgress?.('Completed (segments ZIP)', 100);
-      return;
-    }
-
-    onProgress?.('Downloading video segments...', 5);
-    const videoBlobs: Blob[] = [];
-    for (let i = 0; i < completedShots.length; i++) {
-      const shot = completedShots[i];
-      const videoUrl = shot.interval!.videoUrl!;
-      const videoBlob = await downloadFile(videoUrl);
-      videoBlobs.push(videoBlob);
-
-      const progress = 5 + Math.round(((i + 1) / completedShots.length) * 40);
-      onProgress?.(`Downloading (${i + 1}/${completedShots.length})...`, progress);
-    }
-
-    if (!canStitchMasterVideo()) {
-      await downloadMasterVideoAsZip(project, completedShots, onProgress);
-      onProgress?.('Completed (exported segments ZIP)', 100);
-      return;
-    }
-
-    try {
-      const stitched = await stitchVideoBlobsToMaster(videoBlobs, quality, onProgress);
-      onProgress?.('Building master file...', 95);
-
-      const url = URL.createObjectURL(stitched.blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `${createProjectTitle(project)}_master.${stitched.extension}`;
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      URL.revokeObjectURL(url);
-
-      onProgress?.('Completed!', 100);
-    } catch (stitchError) {
-      console.warn('Master stitch failed, fallback to segments ZIP export:', stitchError);
-      await downloadMasterVideoAsZip(project, completedShots, onProgress);
-      onProgress?.('Completed (exported segments ZIP)', 100);
-    }
-  } catch (error) {
-    console.error('Master export failed:', error);
-    throw error;
-  }
 }
 
 /**
- * Estimate total duration of all shots in seconds.
- * Falls back to 10 seconds when shot duration is missing.
+ * 估算项目总时长（秒）
+ * 
+ * 如果分镜没有设置时长，则使用默认值10秒。
+ * 
+ * @param {ProjectState} project - 项目状态
+ * @returns {number} 总时长（秒）
  */
 export function estimateTotalDuration(project: ProjectState): number {
   return project.shots.reduce((acc, shot) => {
@@ -486,11 +570,18 @@ export function estimateTotalDuration(project: ProjectState): number {
 }
 
 /**
- * Package source assets (character/scene/keyframe/video files) into ZIP.
+ * 导出源素材（角色/场景/关键帧/视频文件）为ZIP
+ * 
+ * 下载所有可用的源素材，并打包为ZIP文件。
+ * 
+ * @param {ProjectState} project - 项目状态
+ * @param {ProgressReporter} [onProgress] - 进度回调
+ * @returns {Promise<void>}
+ * @throws {Error} 无可用资源或下载失败时抛出
  */
 export async function downloadSourceAssets(
   project: ProjectState,
-  onProgress?: (phase: string, progress: number) => void
+  onProgress?: ProgressReporter
 ): Promise<void> {
   try {
     // Lazy-load JSZip.

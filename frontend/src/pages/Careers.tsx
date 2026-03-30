@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback } from 'react';
-import { Button, Modal, Form, Input, Select, message, Row, Col, Empty, Tabs, Card, Tag, Space, Divider, Typography, InputNumber } from 'antd';
+import { Button, Modal, Form, Input, Select, message, Row, Col, Empty, Tabs, Card, Tag, Space, Divider, Typography, InputNumber, theme } from 'antd';
 import { ThunderboltOutlined, PlusOutlined, EditOutlined, DeleteOutlined, TrophyOutlined } from '@ant-design/icons';
 import { useParams } from 'react-router-dom';
 import api from '../services/api';
@@ -31,6 +31,7 @@ interface Career {
 
 export default function Careers() {
     const { projectId } = useParams<{ projectId: string }>();
+    const { token } = theme.useToken();
     const [mainCareers, setMainCareers] = useState<Career[]>([]);
     const [subCareers, setSubCareers] = useState<Career[]>([]);
     const [, setLoading] = useState(true);
@@ -40,6 +41,7 @@ export default function Careers() {
     const [form] = Form.useForm();
     const [aiForm] = Form.useForm();
     const [modal, contextHolder] = Modal.useModal();
+    const [isMobile, setIsMobile] = useState(window.innerWidth <= 768);
 
     // AI生成状态
     const [aiGenerating, setAiGenerating] = useState(false);
@@ -66,6 +68,16 @@ export default function Careers() {
             fetchCareers();
         }
     }, [projectId, fetchCareers]);
+
+    // 监听窗口大小变化
+    useEffect(() => {
+        const handleResize = () => {
+            setIsMobile(window.innerWidth <= 768);
+        };
+
+        window.addEventListener('resize', handleResize);
+        return () => window.removeEventListener('resize', handleResize);
+    }, []);
 
     const handleOpenModal = (career?: Career) => {
         if (career) {
@@ -223,42 +235,43 @@ export default function Careers() {
         <Card
             key={career.id}
             title={
-                <Space>
+                <Space wrap size={isMobile ? 'small' : 'middle'}>
                     <TrophyOutlined />
-                    {career.name}
-                    <Tag color={career.source === 'ai' ? 'blue' : 'default'}>
-                        {career.source === 'ai' ? 'AI生成' : '手动创建'}
+                    <span style={{ fontSize: isMobile ? 14 : 16 }}>{career.name}</span>
+                    <Tag color={career.source === 'ai' ? 'blue' : 'default'} size={isMobile ? 'small' : 'default'}>
+                        {career.source === 'ai' ? 'AI生成' : '手动'}
                     </Tag>
-                    {career.category && <Tag>{career.category}</Tag>}
+                    {career.category && <Tag size={isMobile ? 'small' : 'default'}>{career.category}</Tag>}
                 </Space>
             }
             extra={
-                <Space>
-                    <Button size="small" icon={<EditOutlined />} onClick={() => handleOpenModal(career)} />
-                    <Button size="small" danger icon={<DeleteOutlined />} onClick={() => handleDelete(career.id)} />
+                <Space size={isMobile ? 'small' : 'middle'}>
+                    <Button size={isMobile ? 'small' : 'middle'} icon={<EditOutlined />} onClick={() => handleOpenModal(career)} />
+                    <Button size={isMobile ? 'small' : 'middle'} danger icon={<DeleteOutlined />} onClick={() => handleDelete(career.id)} />
                 </Space>
             }
-            style={{ marginBottom: 16 }}
+            style={{ marginBottom: isMobile ? 12 : 16 }}
+            size={isMobile ? 'small' : 'default'}
         >
-            <Paragraph ellipsis={{ rows: 2 }}>{career.description || '暂无描述'}</Paragraph>
-            <Divider style={{ margin: '12px 0' }} />
-            <Text strong>阶段体系（共{career.max_stage}个）：</Text>
-            <div style={{ maxHeight: 120, overflowY: 'auto', marginTop: 8 }}>
-                {career.stages.slice(0, 5).map(stage => (
-                    <div key={stage.level} style={{ marginLeft: 16, marginBottom: 4 }}>
+            <Paragraph ellipsis={{ rows: isMobile ? 2 : 2 }} style={{ fontSize: isMobile ? 13 : 14 }}>{career.description || '暂无描述'}</Paragraph>
+            <Divider style={{ margin: isMobile ? '8px 0' : '12px 0' }} />
+            <Text strong style={{ fontSize: isMobile ? 13 : 14 }}>阶段体系（共{career.max_stage}个）：</Text>
+            <div style={{ maxHeight: isMobile ? 100 : 120, overflowY: 'auto', marginTop: isMobile ? 6 : 8 }}>
+                {career.stages.slice(0, isMobile ? 3 : 5).map(stage => (
+                    <div key={stage.level} style={{ marginLeft: isMobile ? 12 : 16, marginBottom: isMobile ? 2 : 4, fontSize: isMobile ? 12 : 13 }}>
                         <Text type="secondary">{stage.level}. {stage.name}</Text>
-                        {stage.description && <Text type="secondary" style={{ fontSize: 12 }}> - {stage.description}</Text>}
+                        {stage.description && <Text type="secondary" style={{ fontSize: isMobile ? 11 : 12 }}> - {stage.description}</Text>}
                     </div>
                 ))}
-                {career.stages.length > 5 && (
-                    <Text type="secondary" style={{ marginLeft: 16 }}>...还有{career.stages.length - 5}个阶段</Text>
+                {career.stages.length > (isMobile ? 3 : 5) && (
+                    <Text type="secondary" style={{ marginLeft: isMobile ? 12 : 16, fontSize: isMobile ? 11 : 12 }}>...还有{career.stages.length - (isMobile ? 3 : 5)}个阶段</Text>
                 )}
             </div>
             {career.special_abilities && (
                 <>
-                    <Divider style={{ margin: '12px 0' }} />
-                    <Text strong>特殊能力：</Text>
-                    <Paragraph ellipsis={{ rows: 2 }} style={{ marginTop: 4 }}>{career.special_abilities}</Paragraph>
+                    <Divider style={{ margin: isMobile ? '8px 0' : '12px 0' }} />
+                    <Text strong style={{ fontSize: isMobile ? 13 : 14 }}>特殊能力：</Text>
+                    <Paragraph ellipsis={{ rows: isMobile ? 2 : 2 }} style={{ marginTop: isMobile ? 2 : 4, fontSize: isMobile ? 12 : 13 }}>{career.special_abilities}</Paragraph>
                 </>
             )}
         </Card>
@@ -300,18 +313,19 @@ export default function Careers() {
                 flexShrink: 0
             }}>
                 <div style={{
-                    marginBottom: 16,
+                    marginBottom: isMobile ? 12 : 16,
                     display: 'flex',
                     justifyContent: 'space-between',
-                    alignItems: 'center',
+                    alignItems: isMobile ? 'flex-start' : 'center',
                     flexWrap: 'wrap',
-                    gap: '12px'
+                    gap: isMobile ? '8px' : '12px',
+                    flexDirection: isMobile ? 'column' : 'row'
                 }}>
-                    <Title level={3} style={{ margin: 0 }}>
+                    <Title level={isMobile ? 4 : 3} style={{ margin: 0, fontSize: isMobile ? 18 : 24 }}>
                         <TrophyOutlined style={{ marginRight: 8 }} />
                         职业管理
                     </Title>
-                    <Space wrap>
+                    <Space wrap size={isMobile ? 'small' : 'middle'}>
                         <Button
                             type="dashed"
                             icon={<ThunderboltOutlined />}
@@ -319,15 +333,17 @@ export default function Careers() {
                                 aiForm.resetFields();
                                 setIsAIModalOpen(true);
                             }}
+                            size={isMobile ? 'small' : 'middle'}
                         >
-                            AI生成新职业
+                            {isMobile ? 'AI生成' : 'AI生成新职业'}
                         </Button>
                         <Button
                             type="primary"
                             icon={<PlusOutlined />}
                             onClick={() => handleOpenModal()}
+                            size={isMobile ? 'small' : 'middle'}
                         >
-                            新增职业
+                            {isMobile ? '新增' : '新增职业'}
                         </Button>
                     </Space>
                 </div>
@@ -351,16 +367,19 @@ export default function Careers() {
                     form.resetFields();
                 }}
                 footer={null}
-                width={700}
+                width={isMobile ? 'calc(100vw - 32px)' : 700}
+                centered={!isMobile}
+                style={isMobile ? { top: 0, paddingBottom: 0, maxWidth: '100vw' } : undefined}
+                styles={isMobile ? { body: { maxHeight: 'calc(100vh - 110px)', overflowY: 'auto' } } : undefined}
             >
                 <Form form={form} layout="vertical" onFinish={handleSubmit}>
-                    <Row gutter={16}>
-                        <Col span={16}>
+                    <Row gutter={isMobile ? 8 : 16}>
+                        <Col span={isMobile ? 24 : 16}>
                             <Form.Item label="职业名称" name="name" rules={[{ required: true }]}>
                                 <Input placeholder="如：剑修、炼丹师" />
                             </Form.Item>
                         </Col>
-                        <Col span={8}>
+                        <Col span={isMobile ? 24 : 8}>
                             <Form.Item label="类型" name="type" rules={[{ required: true }]} initialValue="main">
                                 <Select>
                                     <Select.Option value="main">主职业</Select.Option>
@@ -371,7 +390,7 @@ export default function Careers() {
                     </Row>
 
                     <Form.Item label="职业描述" name="description">
-                        <TextArea rows={2} placeholder="描述这个职业..." />
+                        <TextArea rows={isMobile ? 3 : 2} placeholder="描述这个职业..." />
                     </Form.Item>
 
                     <Form.Item label="职业分类" name="category">
@@ -380,21 +399,21 @@ export default function Careers() {
 
                     <Form.Item label="职业阶段" name="stages" tooltip="每行一个阶段，格式：1. 阶段名 - 描述">
                         <TextArea
-                            rows={8}
+                            rows={isMobile ? 6 : 8}
                             placeholder="示例：&#10;1. 炼气期 - 初窥门径&#10;2. 筑基期 - 根基稳固&#10;3. 金丹期 - 凝结金丹"
                         />
                     </Form.Item>
 
                     <Form.Item label="职业要求" name="requirements">
-                        <TextArea rows={2} placeholder="需要什么条件才能修炼..." />
+                        <TextArea rows={isMobile ? 3 : 2} placeholder="需要什么条件才能修炼..." />
                     </Form.Item>
 
                     <Form.Item label="特殊能力" name="special_abilities">
-                        <TextArea rows={2} placeholder="这个职业的特殊能力..." />
+                        <TextArea rows={isMobile ? 3 : 2} placeholder="这个职业的特殊能力..." />
                     </Form.Item>
 
                     <Form.Item label="世界观规则" name="worldview_rules">
-                        <TextArea rows={2} placeholder="如何融入世界观..." />
+                        <TextArea rows={isMobile ? 3 : 2} placeholder="如何融入世界观..." />
                     </Form.Item>
 
                     <Form.Item>

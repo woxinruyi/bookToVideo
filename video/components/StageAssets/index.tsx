@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { Users, Sparkles, RefreshCw, Loader2, MapPin, Archive, X, Search, Trash2, Package, Link2 } from 'lucide-react';
 import { ProjectState, CharacterVariation, Character, Scene, Prop, AspectRatio, AssetLibraryItem, CharacterTurnaroundPanel } from '../../types';
 import { generateImage, generateVisualPrompts, generateCharacterTurnaroundPanels, generateCharacterTurnaroundImage } from '../../services/aiService';
+import { useMobileDetect } from '../../hooks/useMobileDetect';
 import { 
   getRegionalPrefix, 
   handleImageUpload, 
@@ -38,6 +39,7 @@ interface Props {
 
 const StageAssets: React.FC<Props> = ({ project, updateProject, onApiKeyError, onGeneratingChange }) => {
   const { showAlert } = useAlert();
+  const isMobile = useMobileDetect();
   const [batchProgress, setBatchProgress] = useState<{current: number, total: number} | null>(null);
   const [selectedCharId, setSelectedCharId] = useState<string | null>(null);
   const [previewImage, setPreviewImage] = useState<string | null>(null);
@@ -1748,28 +1750,28 @@ const StageAssets: React.FC<Props> = ({ project, updateProject, onApiKeyError, o
       )}
 
       {/* Header */}
-      <div className={STYLES.header}>
-        <div className="flex items-center gap-4">
-          <h2 className="text-lg font-bold text-[var(--text-primary)] flex items-center gap-3">
-            <Users className="w-5 h-5 text-[var(--accent)]" />
-            角色与场景
-            <span className="text-xs text-[var(--text-muted)] font-mono font-normal uppercase tracking-wider bg-[var(--bg-base)]/30 px-2 py-1 rounded">
-              Assets & Casting
+      <div className={`${STYLES.header} ${isMobile ? 'flex-col h-auto py-2 gap-2' : ''}`}>
+        <div className={`flex items-center gap-4 ${isMobile ? 'w-full justify-between' : ''}`}>
+          <h2 className={`font-bold text-[var(--text-primary)] flex items-center gap-3 ${isMobile ? 'text-base' : 'text-lg'}`}>
+            <Users className={`${isMobile ? 'w-4 h-4' : 'w-5 h-5'} text-[var(--accent)]`} />
+            <span className={isMobile ? 'hidden' : ''}>角色与场景</span>
+            <span className={`font-mono font-normal uppercase tracking-wider bg-[var(--bg-base)]/30 px-2 py-1 rounded ${isMobile ? 'text-[10px]' : 'text-xs text-[var(--text-muted)]'}`}>
+              Assets
             </span>
           </h2>
         </div>
-        <div className="flex items-center gap-3">
+        <div className={`flex items-center gap-3 ${isMobile ? 'w-full flex-wrap justify-between' : ''}`}>
           <button
             onClick={() => openLibrary('all')}
             disabled={!!batchProgress}
-            className={STYLES.secondaryButton}
+            className={`${STYLES.secondaryButton} ${isMobile ? 'px-2 py-1 text-[10px]' : ''}`}
           >
-            <Archive className="w-4 h-4" />
-            资产库
+            <Archive className={isMobile ? 'w-3 h-3' : 'w-4 h-4'} />
+            {isMobile ? '库' : '资产库'}
           </button>
           {/* 横竖屏选择 */}
           <div className="flex items-center gap-2">
-            <span className="text-[10px] text-[var(--text-tertiary)] uppercase">比例</span>
+            {!isMobile && <span className="text-[10px] text-[var(--text-tertiary)] uppercase">比例</span>}
             <AspectRatioSelector
               value={aspectRatio}
               onChange={setAspectRatio}
@@ -1781,8 +1783,8 @@ const StageAssets: React.FC<Props> = ({ project, updateProject, onApiKeyError, o
               disabled={!!batchProgress}
             />
           </div>
-          <div className="w-px h-6 bg-[var(--bg-hover)]" />
-          <div className="flex gap-2">
+          {!isMobile && <div className="w-px h-6 bg-[var(--bg-hover)]" />}
+          <div className={`flex gap-2 ${isMobile ? 'hidden' : ''}`}>
             <span className={STYLES.badge}>
               {project.scriptData.characters.length} CHARS
             </span>

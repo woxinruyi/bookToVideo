@@ -3,6 +3,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import { ChevronLeft, Plus, Users, MapPin, Package, Loader2, Search } from 'lucide-react';
 import { useProjectContext } from '../../contexts/ProjectContext';
 import { useAlert } from '../GlobalAlert';
+import { useMobileDetect } from '../../hooks/useMobileDetect';
 import { Character, Scene, Prop } from '../../types';
 import { convertImageToBase64 } from '../../services/storageService';
 import AssetLibraryEditorCard, { LibraryAsset, LibraryAssetType } from './AssetLibraryEditorCard';
@@ -22,6 +23,7 @@ const CharacterLibraryPage: React.FC = () => {
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const { showAlert } = useAlert();
+  const { isMobile } = useMobileDetect();
   const {
     project,
     loading,

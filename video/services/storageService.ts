@@ -1,3 +1,54 @@
+/**
+ * @fileoverview 存储服务 - IndexedDB 数据持久化层
+ * @module services/storageService
+ * @author AI Director Team
+ * 
+ * @description
+ * 提供基于 IndexedDB 的数据持久化服务，支持：
+ * 1. 项目(SeriesProject)、剧集(Series)、单集(Episode) 的 CRUD
+ * 2. 资产库(AssetLibrary) 管理
+ * 3. 数据导入/导出功能
+ * 4. 版本迁移 (V2 → V3)
+ * 5. OPFS 视频文件存储集成
+ * 
+ * @flow
+ * 
+ * 数据存储架构:
+ * ```
+ * IndexedDB: 动漫创作DB (v3)
+ * ├── Object Stores:
+ * │   ├── seriesProjects  - 项目列表 (keyPath: id)
+ * │   ├── series          - 剧集系列 (keyPath: id, index: projectId)
+ * │   ├── episodes        - 单集数据 (keyPath: id, index: projectId, seriesId)
+ * │   └── assetLibrary    - 资产库 (keyPath: id)
+ * │
+ * └── 数据关系:
+ *     SeriesProject (1) ──< Series (0..*) ──< Episode (0..*)
+ * ```
+ * 
+ * 核心操作流程:
+ * ```
+ * 保存单集数据:
+ * saveEpisode(episode)
+ *   ├── normalizeEpisode(ep)       - 数据规范化
+ *   ├── normalizeAndPersistEpisodeVideos(ep) - 视频迁移到OPFS
+ *   ├── openDB()                   - 获取数据库连接
+ *   └── IDB put transaction        - 写入IndexedDB
+ * 
+ * 加载单集数据:
+ * loadEpisode(episodeId)
+ *   ├── openDB()
+ *   ├── IDB get transaction
+ *   ├── normalizeEpisode(ep)         - 数据规范化
+ *   └── migrateProjectVideosToOPFS(ep) - 视频迁移检查
+ * ```
+ * 
+ * @dependencies
+ * - IndexedDB API: 浏览器本地数据库
+ * - OPFS: 私有文件系统(视频存储)
+ * - migrationService: 数据库版本迁移
+ */
+
 import { ProjectState, AssetLibraryItem, SeriesProject, Series, Episode } from '../types';
 import { runV2ToV3Migration, runEpisodeTitleFixMigration } from './migrationService';
 import { materializeProjectVideosForExport, migrateProjectVideosToOPFS } from './videoStorageService';
@@ -5,21 +56,49 @@ import { reconcileShotSceneIds } from './storyboardIdUtils';
 import { sanitizePromptTemplateOverrides } from './promptTemplateService';
 import { normalizeChatModelId } from './modelIdUtils';
 
+// =============================================
+// 数据库常量配置
+// =============================================
+
+/** IndexedDB 数据库名称 */
 const DB_NAME = '动漫创作DB';
+
+/** 数据库版本号 */
 const DB_VERSION = 3;
+
+/** 项目存储对象名 */
 const STORE_NAME = 'projects';
+
+/** 资产库存储对象名 */
 const ASSET_STORE_NAME = 'assetLibrary';
+
+/** 项目列表存储对象名 */
 const SP_STORE = 'seriesProjects';
+
+/** 剧集系列存储对象名 */
 const SERIES_STORE = 'series';
+
+/** 单集存储对象名 */
 const EP_STORE = 'episodes';
+
+/** 导出数据 Schema 版本 */
 const EXPORT_SCHEMA_VERSION = 3;
 
+/**
+ * 导出数据载荷接口
+ */
 export interface IndexedDBExportPayload {
+  /** 数据 Schema 版本 */
   schemaVersion: number;
+  /** 导出时间戳 */
   exportedAt: number;
+  /** 导出范围 */
   scope?: 'all' | 'project' | 'episode';
+  /** 数据库名称 */
   dbName: string;
+  /** 数据库版本 */
   dbVersion: number;
+  /** 存储的数据 */
   stores: {
     projects: ProjectState[];
     assetLibrary: AssetLibraryItem[];
@@ -29,8 +108,21 @@ export interface IndexedDBExportPayload {
   };
 }
 
+// =============================================
+// 数据库连接管理
+// =============================================
+
+/** 数据库连接 Promise 缓存 */
 let dbPromise: Promise<IDBDatabase> | null = null;
 
+/**
+ * 打开 IndexedDB 数据库连接
+ * 
+ * 首次打开或版本升级时会创建 Object Stores 和 Indexes。
+ * 支持自动数据迁移 (V2 → V3)。
+ * 
+ * @returns {Promise<IDBDatabase>} 数据库连接对象
+ */
 const openDB = (): Promise<IDBDatabase> => {
   if (dbPromise) return dbPromise;
 
@@ -71,6 +163,21 @@ const openDB = (): Promise<IDBDatabase> => {
   return dbPromise;
 };
 
+// =============================================
+// 数据规范化工具函数
+// =============================================
+
+/**
+ * 按键合并数组
+ * 
+ * 将两个数组合并，以指定键为唯一标识，后传入的覆盖先传入的。
+ * 
+ * @template T - 数组元素类型
+ * @param {T[] | undefined} existing - 现有数组
+ * @param {T[]} inferred - 新数组
+ * @param {(item: T) => string} getKey - 获取键的函数
+ * @returns {T[]} 合并后的数组
+ */
 const mergeByKey = <T>(
   existing: T[] | undefined,
   inferred: T[],
@@ -82,6 +189,18 @@ const mergeByKey = <T>(
   return Array.from(merged.values());
 };
 
+/**
+ * 规范化单集数据
+ * 
+ * 确保单集数据结构完整性，处理：
+ * 1. 补全缺失的默认字段
+ * 2. 从 scriptData 推断资产引用关系
+ * 3. 重建场景-分镜关联
+ * 4. 清洗提示词模板覆盖配置
+ * 
+ * @param {Episode} ep - 原始单集数据
+ * @returns {Episode} 规范化后的单集数据
+ */
 const normalizeEpisode = (ep: Episode): Episode => {
   const scriptData = ep.scriptData
     ? {
@@ -126,6 +245,14 @@ const normalizeEpisode = (ep: Episode): Episode => {
   };
 };
 
+/**
+ * 规范化并持久化单集视频
+ * 
+ * 将单集视频数据从 base64 迁移到 OPFS 存储，减少 IndexedDB 负担。
+ * 
+ * @param {Episode} ep - 原始单集数据
+ * @returns {Promise<Episode>} 处理后的单集数据
+ */
 const normalizeAndPersistEpisodeVideos = async (ep: Episode): Promise<Episode> => {
   const normalized = normalizeEpisode(ep);
   try {
@@ -138,9 +265,14 @@ const normalizeAndPersistEpisodeVideos = async (ep: Episode): Promise<Episode> =
 };
 
 // =============================================
-// SeriesProject CRUD
+// SeriesProject (项目) CRUD
 // =============================================
 
+/**
+ * 保存项目
+ * @param {SeriesProject} sp - 项目数据
+ * @returns {Promise<void>}
+ */
 export const saveSeriesProject = async (sp: SeriesProject): Promise<void> => {
   const db = await openDB();
   return new Promise((resolve, reject) => {
@@ -151,6 +283,12 @@ export const saveSeriesProject = async (sp: SeriesProject): Promise<void> => {
   });
 };
 
+/**
+ * 加载项目
+ * @param {string} id - 项目ID
+ * @returns {Promise<SeriesProject>} 项目数据
+ * @throws {Error} 项目不存在时抛出
+ */
 export const loadSeriesProject = async (id: string): Promise<SeriesProject> => {
   const db = await openDB();
   return new Promise((resolve, reject) => {
@@ -164,6 +302,10 @@ export const loadSeriesProject = async (id: string): Promise<SeriesProject> => {
   });
 };
 
+/**
+ * 获取所有项目列表
+ * @returns {Promise<SeriesProject[]>} 按最后修改时间排序的项目列表
+ */
 export const getAllSeriesProjects = async (): Promise<SeriesProject[]> => {
   const db = await openDB();
   return new Promise((resolve, reject) => {
@@ -178,6 +320,14 @@ export const getAllSeriesProjects = async (): Promise<SeriesProject[]> => {
   });
 };
 
+/**
+ * 删除项目及其关联数据
+ * 
+ * 级联删除：项目 → 剧集系列 → 单集
+ * 
+ * @param {string} id - 项目ID
+ * @returns {Promise<void>}
+ */
 export const deleteSeriesProject = async (id: string): Promise<void> => {
   const db = await openDB();
 
@@ -195,6 +345,14 @@ export const deleteSeriesProject = async (id: string): Promise<void> => {
   });
 };
 
+/**
+ * 创建新项目
+ * 
+ * 自动生成标题格式：新建项目 2024-01-01 12:00
+ * 
+ * @param {string} [title] - 可选自定义标题
+ * @returns {SeriesProject} 新项目对象
+ */
 export const createNewSeriesProject = (title?: string): SeriesProject => {
   const now = new Date();
   const datePart = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
@@ -216,9 +374,14 @@ export const createNewSeriesProject = (title?: string): SeriesProject => {
 };
 
 // =============================================
-// Series CRUD
+// Series (剧集系列) CRUD
 // =============================================
 
+/**
+ * 保存剧集系列
+ * @param {Series} s - 剧集系列数据
+ * @returns {Promise<void>}
+ */
 export const saveSeries = async (s: Series): Promise<void> => {
   const db = await openDB();
   return new Promise((resolve, reject) => {
@@ -229,6 +392,11 @@ export const saveSeries = async (s: Series): Promise<void> => {
   });
 };
 
+/**
+ * 获取项目的所有剧集系列
+ * @param {string} projectId - 项目ID
+ * @returns {Promise<Series[]>} 按排序顺序排列的剧集列表
+ */
 export const getSeriesByProject = async (projectId: string): Promise<Series[]> => {
   const db = await openDB();
   return new Promise((resolve, reject) => {
@@ -244,6 +412,14 @@ export const getSeriesByProject = async (projectId: string): Promise<Series[]> =
   });
 };
 
+/**
+ * 删除剧集系列及其单集
+ * 
+ * 级联删除：剧集系列 → 单集
+ * 
+ * @param {string} id - 剧集系列ID
+ * @returns {Promise<void>}
+ */
 export const deleteSeries = async (id: string): Promise<void> => {
   const db = await openDB();
   const eps = await getEpisodesBySeries(id);
@@ -256,6 +432,13 @@ export const deleteSeries = async (id: string): Promise<void> => {
   });
 };
 
+/**
+ * 创建新剧集系列
+ * @param {string} projectId - 所属项目ID
+ * @param {string} title - 剧集标题
+ * @param {number} sortOrder - 排序顺序
+ * @returns {Series} 新剧集系列对象
+ */
 export const createNewSeries = (projectId: string, title: string, sortOrder: number): Series => {
   return {
     id: 'series_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 6),
@@ -268,9 +451,17 @@ export const createNewSeries = (projectId: string, title: string, sortOrder: num
 };
 
 // =============================================
-// Episode CRUD
+// Episode (单集) CRUD
 // =============================================
 
+/**
+ * 保存单集数据
+ * 
+ * 自动执行数据规范化和视频迁移。
+ * 
+ * @param {Episode} ep - 单集数据
+ * @returns {Promise<void>}
+ */
 export const saveEpisode = async (ep: Episode): Promise<void> => {
   const normalized = await normalizeAndPersistEpisodeVideos(ep);
   const db = await openDB();
@@ -282,6 +473,15 @@ export const saveEpisode = async (ep: Episode): Promise<void> => {
   });
 };
 
+/**
+ * 加载单集数据
+ * 
+ * 自动执行数据迁移检查和规范化。
+ * 
+ * @param {string} id - 单集ID
+ * @returns {Promise<Episode>} 单集数据
+ * @throws {Error} 单集不存在时抛出
+ */
 export const loadEpisode = async (id: string): Promise<Episode> => {
   const db = await openDB();
   return new Promise((resolve, reject) => {
@@ -311,6 +511,11 @@ export const loadEpisode = async (id: string): Promise<Episode> => {
   });
 };
 
+/**
+ * 获取项目的所有单集
+ * @param {string} projectId - 项目ID
+ * @returns {Promise<Episode[]>} 按集数排序的单集列表
+ */
 export const getEpisodesByProject = async (projectId: string): Promise<Episode[]> => {
   const db = await openDB();
   return new Promise((resolve, reject) => {
@@ -326,6 +531,11 @@ export const getEpisodesByProject = async (projectId: string): Promise<Episode[]
   });
 };
 
+/**
+ * 获取剧集系列的所有单集
+ * @param {string} seriesId - 剧集系列ID
+ * @returns {Promise<Episode[]>} 按集数排序的单集列表
+ */
 export const getEpisodesBySeries = async (seriesId: string): Promise<Episode[]> => {
   const db = await openDB();
   return new Promise((resolve, reject) => {
@@ -341,6 +551,11 @@ export const getEpisodesBySeries = async (seriesId: string): Promise<Episode[]> 
   });
 };
 
+/**
+ * 删除单集
+ * @param {string} id - 单集ID
+ * @returns {Promise<void>}
+ */
 export const deleteEpisode = async (id: string): Promise<void> => {
   const db = await openDB();
   return new Promise((resolve, reject) => {
@@ -351,6 +566,17 @@ export const deleteEpisode = async (id: string): Promise<void> => {
   });
 };
 
+/**
+ * 创建新单集
+ * 
+ * 默认状态：stage='script', 时长='60s', 语言='中文'
+ * 
+ * @param {string} projectId - 所属项目ID
+ * @param {string} seriesId - 所属剧集系列ID
+ * @param {number} episodeNumber - 集数
+ * @param {string} [title] - 可选标题
+ * @returns {Episode} 新单集对象
+ */
 export const createNewEpisode = (projectId: string, seriesId: string, episodeNumber: number, title?: string): Episode => {
   return {
     id: 'ep_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 6),

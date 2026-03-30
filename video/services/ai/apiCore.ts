@@ -1,9 +1,55 @@
 /**
- * AI API core utilities:
- * - API key lookup and routing
- * - retry and timeout helpers
- * - chat completion (sync / stream)
- * - media conversion helpers
+ * @fileoverview AI API 核心服务 - 模型调用与数据处理
+ * @module services/ai/apiCore
+ * @author AI Director Team
+ * 
+ * @description
+ * 提供 AI 服务的核心能力：
+ * 1. API Key 管理与路由
+ * 2. 指数退避重试机制
+ * 3. 聊天完成 API (同步/流式)
+ * 4. JSON 响应解析与修复
+ * 5. 媒体转换辅助 (视频转 base64, 图片缩放)
+ * 6. 视频模型参数解析
+ * 
+ * @flow
+ * 
+ * AI 请求处理流程:
+ * ```
+ * chatCompletion(prompt, model)
+ *     ├── checkApiKey(type, modelId)
+ *     │   ├── resolveModel(type, modelId)    - 从注册表解析模型
+ *     │   ├── 获取模型级/全局/运行时 API Key
+ *     │   └── 返回有效 API Key
+ *     ├── getApiBase(type, modelId)            - 获取 API 基础 URL
+ *     ├── resolveRequestModel(type, modelId) - 获取请求模型名称
+ *     └── retryOperation(request, 3)          - 最多重试3次
+ *         ├── 发送 fetch 请求
+ *         ├── 检测可重试错误 (429, 5xx, 超时等)
+ *         └── 指数退避等待 (2s, 4s, 8s)
+ * ```
+ * 
+ * JSON 响应解析流程:
+ * ```
+ * parseJsonWithRecovery(raw)
+ *     ├── stripThinkTags()          - 去除 <think> 标签
+ *     ├── stripMarkdownJsonFences() - 去除 markdown 代码块
+ *     ├── extractBalancedJsonBlock() - 提取平衡 JSON 块
+ *     ├── repairCommonJsonIssues()  - 修复常见问题
+ *     │   ├── 中文引号替换为英文
+ *     │   ├── 单引号转双引号
+ *     │   └── 去除尾随逗号
+ *     └── 尝试解析多个候选
+ * ```
+ * 
+ * @dependencies
+ * - modelRegistry: 模型注册管理
+ * - mediaFetchService: 媒体获取 (CORS 代理)
+ * - modelIdUtils: 模型 ID 标准化
+ * 
+ * @external
+ * - OpenAI API: 聊天完成端点 /v1/chat/completions
+ * - 豆包/Volcengine: 专用 API Key 要求
  */
 
 import { AspectRatio } from "../../types";
@@ -25,21 +71,34 @@ import { fetchMediaWithCorsFallback } from '../mediaFetchService';
 import { DEFAULT_CHAT_VERIFY_MODEL, normalizeChatModelId } from '../modelIdUtils';
 
 // ============================================
-// Script progress callback
+// 脚本进度回调管理
 // ============================================
 
+/** 脚本日志回调函数类型 */
 type ScriptLogCallback = (message: string) => void;
 
+/** 当前脚本日志回调实例 */
 let scriptLogCallback: ScriptLogCallback | null = null;
 
+/**
+ * 设置脚本日志回调
+ * @param {ScriptLogCallback} callback - 回调函数
+ */
 export const setScriptLogCallback = (callback: ScriptLogCallback) => {
   scriptLogCallback = callback;
 };
 
+/**
+ * 清除脚本日志回调
+ */
 export const clearScriptLogCallback = () => {
   scriptLogCallback = null;
 };
 
+/**
+ * 记录脚本进度
+ * @param {string} message - 日志消息
+ */
 export const logScriptProgress = (message: string) => {
   if (scriptLogCallback) {
     scriptLogCallback(message);
@@ -47,30 +106,47 @@ export const logScriptProgress = (message: string) => {
 };
 
 // ============================================
-// API key management
+// API Key 管理
 // ============================================
 
-/** API key error */
+/** API Key 错误类 */
 export class ApiKeyError extends Error {
+  /**
+   * @param {string} message - 错误消息
+   */
   constructor(message: string) {
     super(message);
     this.name = 'ApiKeyError';
   }
 }
 
-/** Runtime fallback API key (backward compatibility). */
+/** 运行时 API Key 回退 (向后兼容) */
 let runtimeApiKey: string = process.env.API_KEY || '';
 
-/** Set global API key for runtime + model registry */
+/**
+ * 设置全局 API Key
+ * 
+ * 同时更新运行时和模型注册表。
+ * 
+ * @param {string} key - API Key
+ */
 export const setGlobalApiKey = (key: string) => {
   runtimeApiKey = key;
   setRegistryApiKey(key);
 };
 
-/** Default API base URL fallback */
+/** 默认 API 基础 URL 回退 */
 const DEFAULT_API_BASE = 'https://aiyiwei.vip';
 
-/** Resolve model by type and optional modelId */
+/**
+ * 解析模型
+ * 
+ * 根据类型和可选模型 ID 从注册表解析模型配置。
+ * 
+ * @param {'chat' | 'image' | 'video' | 'audio'} type - 模型类型
+ * @param {string} [modelId] - 可选模型 ID
+ * @returns {Model | undefined} 模型配置对象
+ */
 export const resolveModel = (type: 'chat' | 'image' | 'video' | 'audio', modelId?: string) => {
   if (modelId) {
     const normalizedModelId = modelId.toLowerCase();
@@ -87,7 +163,15 @@ export const resolveModel = (type: 'chat' | 'image' | 'video' | 'audio', modelId
   return getActiveModel(type);
 };
 
-/** Resolve model name used in request body */
+/**
+ * 解析请求体中的模型名称
+ * 
+ * 保持 4K 视频模型的显式命名。
+ * 
+ * @param {'chat' | 'image' | 'video' | 'audio'} type - 模型类型
+ * @param {string} [modelId] - 可选模型 ID
+ * @returns {string} 请求模型名称
+ */
 export const resolveRequestModel = (type: 'chat' | 'image' | 'video' | 'audio', modelId?: string): string => {
   // Preserve explicit 4k request model naming.
   if (modelId && modelId.toLowerCase() === 'veo_3_1-fast-4k') {
@@ -100,11 +184,19 @@ export const resolveRequestModel = (type: 'chat' | 'image' | 'video' | 'audio', 
 };
 
 /**
- * Resolve API key for a specific model/type.
- * Order:
- * 1) model-level key
- * 2) registry global key
- * 3) runtime fallback key
+ * 获取 API Key
+ * 
+ * 优先级：
+ * 1. 模型级 Key (如果配置了)
+ * 2. 注册表全局 Key
+ * 3. 运行时回退 Key
+ * 
+ * 特殊处理：豆包/Volcengine 模型需要专用 Key。
+ * 
+ * @param {'chat' | 'image' | 'video' | 'audio'} [type='chat'] - 模型类型
+ * @param {string} [modelId] - 可选模型 ID
+ * @returns {string} API Key
+ * @throws {ApiKeyError} 未配置 Key 时抛出
  */
 export const checkApiKey = (type: 'chat' | 'image' | 'video' | 'audio' = 'chat', modelId?: string): string => {
   const resolvedModel = resolveModel(type, modelId);
@@ -136,7 +228,13 @@ export const checkApiKey = (type: 'chat' | 'image' | 'video' | 'audio' = 'chat',
   return runtimeApiKey;
 };
 
-/** Get API base URL for model/type */
+/**
+ * 获取 API 基础 URL
+ * 
+ * @param {'chat' | 'image' | 'video' | 'audio'} [type='chat'] - 模型类型
+ * @param {string} [modelId] - 可选模型 ID
+ * @returns {string} API 基础 URL
+ */
 export const getApiBase = (type: 'chat' | 'image' | 'video' | 'audio' = 'chat', modelId?: string): string => {
   try {
     const resolvedModel = resolveModel(type, modelId);
@@ -149,7 +247,10 @@ export const getApiBase = (type: 'chat' | 'image' | 'video' | 'audio' = 'chat', 
   }
 };
 
-/** Get active chat model name for logging/default behavior */
+/**
+ * 获取活跃聊天模型名称 (用于日志/默认行为)
+ * @returns {string} 模型名称，默认 'gpt-5.2'
+ */
 export const getActiveChatModelName = (): string => {
   try {
     const model = getActiveChatModel();
@@ -163,10 +264,23 @@ export const getActiveChatModelName = (): string => {
 export { getActiveModel, getActiveChatModel, getActiveVideoModel, getActiveImageModel, getActiveAudioModel };
 
 // ============================================
-// Generic helpers
+// 通用辅助函数
 // ============================================
 
-/** Retry helper with exponential backoff */
+/**
+ * 带指数退避的重试操作
+ * 
+ * 可重试错误包括：429 (速率限制)、5xx 服务器错误、网络超时等。
+ * 等待时间：baseDelay * 2^retryCount
+ * 
+ * @template T - 返回值类型
+ * @param {() => Promise<T>} operation - 要执行的操作
+ * @param {number} [maxRetries=3] - 最大重试次数
+ * @param {number} [baseDelay=2000] - 基础延迟(毫秒)
+ * @param {AbortSignal} [abortSignal] - 中止信号
+ * @returns {Promise<T>} 操作结果
+ * @throws {Error} 重试耗尽或中止时抛出
+ */
 export const retryOperation = async <T>(
   operation: () => Promise<T>,
   maxRetries: number = 3,
@@ -246,6 +360,11 @@ export const retryOperation = async <T>(
   throw lastError;
 };
 
+// ============================================
+// JSON 解析与修复
+// ============================================
+
+/** JSON 输出护栏提示词常量 */
 const JSON_OUTPUT_GUARDRAILS = `
 
 STRICT JSON OUTPUT RULES:
@@ -256,9 +375,25 @@ STRICT JSON OUTPUT RULES:
 - Do not use trailing commas.
 `.trim();
 
+/**
+ * 去除  标签
+ * 
+ * 从原始文本中移除  标签。
+ * 
+ * @param {string} text - 原始文本
+ * @returns {string} 清理后的文本
+ */
 const stripThinkTags = (text: string): string =>
   String(text || '').replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
 
+/**
+ * 去除 Markdown JSON 代码围栏
+ * 
+ * 从原始文本中移除 Markdown JSON 代码围栏。
+ * 
+ * @param {string} text - 原始文本
+ * @returns {string} 清理后的文本
+ */
 const stripMarkdownJsonFences = (text: string): string => {
   let cleaned = String(text || '').trim();
   const fencedMatch = cleaned.match(/```(?:json)?\s*([\s\S]*?)```/i);
@@ -271,6 +406,11 @@ const stripMarkdownJsonFences = (text: string): string => {
   return cleaned.trim();
 };
 
+/**
+ * 检测文本是否看起来像 JSON
+ * @param {string} text - 待检测文本
+ * @returns {boolean} 是否像 JSON
+ */
 const looksLikeJson = (text: string): boolean => {
   const trimmed = String(text || '').trim();
   return (
@@ -279,6 +419,14 @@ const looksLikeJson = (text: string): boolean => {
   );
 };
 
+/**
+ * 提取平衡的 JSON 块
+ * 
+ * 处理嵌套结构，考虑引号内的字符。
+ * 
+ * @param {string} text - 原始文本
+ * @returns {string | null} 提取的 JSON 块，失败时返回 null
+ */
 const extractBalancedJsonBlock = (text: string): string | null => {
   const input = String(text || '');
   let startIndex = -1;
@@ -331,6 +479,19 @@ const extractBalancedJsonBlock = (text: string): string | null => {
   return null;
 };
 
+/**
+ * 修复常见 JSON 问题
+ * 
+ * 处理：
+ * - 中文引号替换
+ * - BOM 字符去除
+ * - 注释去除
+ * - 单引号转双引号
+ * - 尾随逗号去除
+ * 
+ * @param {string} text - 原始 JSON 文本
+ * @returns {string} 修复后的文本
+ */
 const repairCommonJsonIssues = (text: string): string => {
   let fixed = stripMarkdownJsonFences(stripThinkTags(String(text || '')))
     .replace(/^\uFEFF/, '')
@@ -349,6 +510,11 @@ const repairCommonJsonIssues = (text: string): string => {
   return fixed.trim();
 };
 
+/**
+ * 构建 JSON 解析候选列表
+ * @param {string} raw - 原始响应文本
+ * @returns {string[]} 候选文本列表
+ */
 const buildJsonParseCandidates = (raw: string): string[] => {
   const cleaned = stripMarkdownJsonFences(stripThinkTags(raw));
   const extracted = extractBalancedJsonBlock(cleaned) || extractBalancedJsonBlock(raw);
@@ -365,6 +531,14 @@ const buildJsonParseCandidates = (raw: string): string[] => {
   });
 };
 
+/**
+ * 解析嵌套 JSON 字符串
+ * 
+ * 处理模型返回的嵌套 JSON 字符串情况。
+ * 
+ * @param {unknown} value - 待解析值
+ * @returns {unknown} 解析后的值
+ */
 const parseNestedJsonString = (value: unknown): unknown => {
   let current = value;
   for (let attempt = 0; attempt < 2; attempt += 1) {
@@ -380,6 +554,17 @@ const parseNestedJsonString = (value: unknown): unknown => {
   return current;
 };
 
+/**
+ * 带恢复的 JSON 解析
+ * 
+ * 尝试多种候选解析方式，支持容错解析 AI 返回的 JSON。
+ * 
+ * @template T - 期望的返回类型
+ * @param {string} raw - 原始响应文本
+ * @param {T} [defaultValue] - 解析失败时的默认值
+ * @returns {T} 解析后的 JSON 对象
+ * @throws {Error} 无默认值且解析失败时抛出
+ */
 export const parseJsonWithRecovery = <T = any>(raw: string, defaultValue?: T): T => {
   const candidates = buildJsonParseCandidates(raw);
 
@@ -398,7 +583,14 @@ export const parseJsonWithRecovery = <T = any>(raw: string, defaultValue?: T): T
   throw new Error('Failed to parse JSON response');
 };
 
-/** Remove markdown code fences around JSON and extract the JSON body when possible. */
+/**
+ * 清理 JSON 字符串
+ * 
+ * 去除 markdown 代码块围栏并提取 JSON 主体。
+ * 
+ * @param {string} str - 原始字符串
+ * @returns {string} 清理后的 JSON 字符串
+ */
 export const cleanJsonString = (str: string): string => {
   if (!str) return '{}';
 
@@ -407,11 +599,24 @@ export const cleanJsonString = (str: string): string => {
   return (extracted || cleaned).trim();
 };
 
+/**
+ * 检测模型是否支持原生 JSON Object 响应格式
+ * 
+ * Claude 和 Gemini 不支持原生 JSON 格式参数。
+ * 
+ * @param {string} modelId - 模型 ID
+ * @returns {boolean} 是否支持
+ */
 export const supportsNativeJsonObjectResponseFormat = (modelId: string): boolean => {
   const model = String(modelId || '').toLowerCase();
   return !(/claude|gemini/.test(model));
 };
 
+/**
+ * 检测是否为 JSON 响应格式不支持错误
+ * @param {unknown} error - 错误对象
+ * @returns {boolean} 是否为 JSON 格式不支持错误
+ */
 const isJsonResponseFormatUnsupportedError = (error: unknown): boolean => {
   const message = String((error as any)?.message || error || '').toLowerCase();
   return (
@@ -424,6 +629,11 @@ const isJsonResponseFormatUnsupportedError = (error: unknown): boolean => {
   );
 };
 
+/**
+ * 添加 JSON 输出护栏到提示词
+ * @param {string} prompt - 原始提示词
+ * @returns {string} 添加护栏后的提示词
+ */
 const withJsonOutputGuardrails = (prompt: string): string => {
   const normalizedPrompt = String(prompt || '').trim();
   if (normalizedPrompt.includes('STRICT JSON OUTPUT RULES')) {
@@ -432,7 +642,14 @@ const withJsonOutputGuardrails = (prompt: string): string => {
   return `${normalizedPrompt}\n\n${JSON_OUTPUT_GUARDRAILS}`.trim();
 };
 
-/** Parse HTTP error payload to Error with status field */
+/**
+ * 解析 HTTP 错误响应
+ * 
+ * 从 Response 中提取错误信息并转换为带 status 字段的 Error。
+ * 
+ * @param {Response} response - fetch Response 对象
+ * @returns {Promise<Error>} 带 status 的错误对象
+ */
 export const parseHttpError = async (response: Response): Promise<Error> => {
   const httpStatus = response.status;
   let errorMessage = `HTTP error: ${httpStatus}`;
@@ -455,10 +672,31 @@ export const parseHttpError = async (response: Response): Promise<Error> => {
 };
 
 // ============================================
-// Chat completion API
+// 聊天完成 API
 // ============================================
 
-/** Non-stream chat completion */
+/**
+ * 非流式聊天完成
+ * 
+ * 发送单轮对话请求，返回完整响应。
+ * 支持 JSON 格式响应请求，自动处理不支持原生 JSON 格式的模型。
+ * 
+ * @param {string} prompt - 用户提示词
+ * @param {string} [model='gpt-5.2'] - 模型 ID
+ * @param {number} [temperature=0.7] - 温度参数
+ * @param {number} [maxTokens=8192] - 最大 Token 数
+ * @param {'json_object'} [responseFormat] - 响应格式
+ * @param {number} [timeout=600000] - 超时时间(毫秒)
+ * @param {AbortSignal} [abortSignal] - 中止信号
+ * @returns {Promise<string>} 模型响应文本
+ * @throws {Error} 请求失败或超时
+ * 
+ * @example
+ * ```ts
+ * const response = await chatCompletion('Hello', 'gpt-5.2');
+ * const json = await chatCompletion('Return JSON', 'gpt-5.2', 0.7, 4096, 'json_object');
+ * ```
+ */
 export const chatCompletion = async (
   prompt: string,
   model: string = 'gpt-5.2',
@@ -561,7 +799,22 @@ export const chatCompletion = async (
   }
 };
 
-/** Streaming chat completion (SSE) */
+/**
+ * 流式聊天完成 (SSE)
+ * 
+ * 发送流式对话请求，通过回调接收增量内容。
+ * 支持自动降级处理 JSON 格式不支持的情况。
+ * 
+ * @param {string} prompt - 用户提示词
+ * @param {string} [model='gpt-5.2'] - 模型 ID
+ * @param {number} [temperature=0.7] - 温度参数
+ * @param {'json_object'} [responseFormat] - 响应格式
+ * @param {number} [timeout=600000] - 超时时间(毫秒)
+ * @param {(delta: string) => void} [onDelta] - 增量内容回调
+ * @param {AbortSignal} [abortSignal] - 中止信号
+ * @returns {Promise<string>} 完整响应文本
+ * @throws {Error} 请求失败或超时
+ */
 export const chatCompletionStream = async (
   prompt: string,
   model: string = 'gpt-5.2',
@@ -712,10 +965,17 @@ export const chatCompletionStream = async (
 };
 
 // ============================================
-// API key verification
+// API Key 验证
 // ============================================
 
-/** Verify whether a provided key can call chat endpoint */
+/**
+ * 验证 API Key 是否有效
+ * 
+ * 通过发送简短对话请求验证 Key 的可用性。
+ * 
+ * @param {string} key - 要验证的 API Key
+ * @returns {Promise<{success: boolean; message: string}>} 验证结果
+ */
 export const verifyApiKey = async (key: string): Promise<{ success: boolean; message: string }> => {
   try {
     const apiBase = getApiBase('chat');
@@ -756,10 +1016,18 @@ export const verifyApiKey = async (key: string): Promise<{ success: boolean; mes
 };
 
 // ============================================
-// Media conversion helpers
+// 媒体转换辅助
 // ============================================
 
-/** Convert a remote video URL to data URL base64 */
+/**
+ * 将远程视频 URL 转换为 Base64 Data URL
+ * 
+ * 支持 CORS 代理回退。
+ * 
+ * @param {string} url - 视频 URL
+ * @returns {Promise<string>} Base64 Data URL
+ * @throws {Error} 获取或转换失败时抛出
+ */
 export const convertVideoUrlToBase64 = async (url: string): Promise<string> => {
   try {
     const response = await fetchMediaWithCorsFallback(url);
@@ -786,8 +1054,15 @@ export const convertVideoUrlToBase64 = async (url: string): Promise<string> => {
 };
 
 /**
- * Resize base64 PNG image to target size with cover strategy.
- * Return raw base64 (without data URI prefix).
+ * 调整图片尺寸
+ * 
+ * 使用 cover 策略将图片缩放到目标尺寸。
+ * 返回不带 data URI 前缀的纯 base64。
+ * 
+ * @param {string} base64Data - 原始 base64 图片数据
+ * @param {number} targetWidth - 目标宽度
+ * @param {number} targetHeight - 目标高度
+ * @returns {Promise<string>} 缩放后的 base64 数据
  */
 export const resizeImageToSize = async (base64Data: string, targetWidth: number, targetHeight: number): Promise<string> => {
   return new Promise((resolve, reject) => {
@@ -824,10 +1099,18 @@ export const resizeImageToSize = async (base64Data: string, targetWidth: number,
 };
 
 // ============================================
-// Video model helpers
+// 视频模型辅助
 // ============================================
 
-/** Get Veo model by reference mode and aspect ratio */
+/**
+ * 获取 Veo 模型名称
+ * 
+ * 根据是否有参考图片和长宽比返回正确的模型名称。
+ * 
+ * @param {boolean} hasReferenceImage - 是否有参考图片
+ * @param {AspectRatio} aspectRatio - 长宽比
+ * @returns {string} Veo 模型名称
+ */
 export const getVeoModelName = (hasReferenceImage: boolean, aspectRatio: AspectRatio): string => {
   const orientation = aspectRatio === '9:16' ? 'portrait' : 'landscape';
   if (hasReferenceImage) {
@@ -836,7 +1119,14 @@ export const getVeoModelName = (hasReferenceImage: boolean, aspectRatio: AspectR
   return `veo_3_1_t2v_fast_${orientation}`;
 };
 
-/** Map aspect ratio to Sora size */
+/**
+ * 获取 Sora 视频尺寸
+ * 
+ * 将长宽比映射为 Sora 支持的尺寸字符串。
+ * 
+ * @param {AspectRatio} aspectRatio - 长宽比
+ * @returns {string} 尺寸字符串 (如 "1280x720")
+ */
 export const getSoraVideoSize = (aspectRatio: AspectRatio): string => {
   const sizeMap: Record<AspectRatio, string> = {
     '16:9': '1280x720',

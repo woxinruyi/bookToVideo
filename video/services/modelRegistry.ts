@@ -1,6 +1,43 @@
 /**
- * 模型注册中心
- * 管理所有已注册的模型，提供 CRUD 操作
+ * @fileoverview 模型注册中心 - AI模型管理核心服务
+ * @module services/modelRegistry
+ * @author AI Director Team
+ * 
+ * @description
+ * 管理所有AI模型的注册、配置和激活状态：
+ * 1. 模型CRUD - 添加/更新/删除自定义模型
+ * 2. 提供商管理 - 内置提供商配置、自定义提供商
+ * 3. 模型激活 - 设置当前使用的对话/画图/视频/音频模型
+ * 4. API Key管理 - 全局API Key和提供商独立API Key
+ * 5. 数据持久化 - localStorage存储
+ * 6. 模型迁移 - 处理废弃模型别名和版本升级
+ * 
+ * @flow
+ * 
+ * 模型获取流程:
+ * ```
+ * getActiveModel('chat')
+ *     ├── loadRegistry() - 从localStorage加载
+ *     ├── findModelById() - 查找模型定义
+ *     └── resolveModelEndpoint() - 解析API端点
+ * ```
+ * 
+ * 模型激活流程:
+ * ```
+ * setActiveModel('chat', 'gpt-5.4')
+ *     ├── validateModelExists() - 验证模型存在
+ *     ├── updateActiveModels() - 更新激活状态
+ *     └── saveRegistry() - 持久化到localStorage
+ * ```
+ * 
+ * @dependencies
+ * - types/model: 模型类型定义
+ * - modelIdUtils: 模型ID规范化
+ * 
+ * @external
+ * - localStorage: 数据持久化
+ * - BUILTIN_PROVIDERS: 内置提供商配置
+ * - ALL_BUILTIN_MODELS: 内置模型列表
  */
 
 import {
@@ -22,10 +59,20 @@ import {
 import { normalizeChatModelId } from './modelIdUtils';
 
 // localStorage 键名
+/** localStorage 模型注册表存储键 */
 const STORAGE_KEY = '动漫创作_model_registry';
+
+/** localStorage 全局API Key存储键 */
 const API_KEY_STORAGE_KEY = 'antsk_api_key';
 
-// 规范化 URL（去尾部斜杠、转小写）用于去重
+/**
+ * 规范化 API Base URL
+ * 
+ * 去除尾部斜杠、转小写，用于去重比较。
+ * 
+ * @param {string} url - 原始URL
+ * @returns {string} 规范化后的URL
+ */
 const normalizeBaseUrl = (url: string): string => url.trim().replace(/\/+$/, '').toLowerCase();
 
 // 运行时状态缓存
@@ -36,7 +83,11 @@ let registryState: ModelRegistryState | null = null;
 // ============================================
 
 /**
- * 获取默认状态
+ * 获取默认模型注册表状态
+ * 
+ * 初始化时从内置配置创建，并加载全局API Key。
+ * 
+ * @returns {ModelRegistryState} 默认状态对象
  */
 const getDefaultState = (): ModelRegistryState => ({
   providers: [...BUILTIN_PROVIDERS],
@@ -46,7 +97,15 @@ const getDefaultState = (): ModelRegistryState => ({
 });
 
 /**
- * 从 localStorage 加载状态
+ * 从 localStorage 加载模型注册表状态
+ * 
+ * 包含数据迁移逻辑：
+ * 1. 废弃视频模型ID迁移
+ * 2. 旧版本 activeModels 字段补全
+ * 3. GPT-4.1 → GPT-5.4 别名迁移
+ * 4. 模型ID规范化
+ * 
+ * @returns {ModelRegistryState} 加载后的状态
  */
 export const loadRegistry = (): ModelRegistryState => {
   if (registryState) {
@@ -271,7 +330,9 @@ export const loadRegistry = (): ModelRegistryState => {
 };
 
 /**
- * 保存状态到 localStorage
+ * 保存模型注册表状态到 localStorage
+ * 
+ * @param {ModelRegistryState} state - 要保存的状态
  */
 export const saveRegistry = (state: ModelRegistryState): void => {
   try {
@@ -283,14 +344,18 @@ export const saveRegistry = (state: ModelRegistryState): void => {
 };
 
 /**
- * 获取当前状态
+ * 获取当前模型注册表状态
+ * 
+ * @returns {ModelRegistryState} 当前状态
  */
 export const getRegistryState = (): ModelRegistryState => {
   return loadRegistry();
 };
 
 /**
- * 重置为默认状态
+ * 重置模型注册表为默认状态
+ * 
+ * 清除 localStorage 中的自定义配置，恢复为初始状态。
  */
 export const resetRegistry = (): void => {
   registryState = null;
@@ -303,7 +368,9 @@ export const resetRegistry = (): void => {
 // ============================================
 
 /**
- * 获取所有提供商
+ * 获取所有提供商列表
+ * 
+ * @returns {ModelProvider[]} 提供商数组
  */
 export const getProviders = (): ModelProvider[] => {
   return loadRegistry().providers;
@@ -311,6 +378,9 @@ export const getProviders = (): ModelProvider[] => {
 
 /**
  * 根据 ID 获取提供商
+ * 
+ * @param {string} id - 提供商ID
+ * @returns {ModelProvider|undefined} 提供商对象或undefined
  */
 export const getProviderById = (id: string): ModelProvider | undefined => {
   return getProviders().find(p => p.id === id);
@@ -318,13 +388,20 @@ export const getProviderById = (id: string): ModelProvider | undefined => {
 
 /**
  * 获取默认提供商
+ * 
+ * @returns {ModelProvider} 默认提供商对象
  */
 export const getDefaultProvider = (): ModelProvider => {
   return getProviders().find(p => p.isDefault) || BUILTIN_PROVIDERS[0];
 };
 
 /**
- * 添加提供商
+ * 添加自定义提供商
+ * 
+ * 自动去重：如果存在相同 baseUrl 的提供商，返回已存在的。
+ * 
+ * @param {Omit<ModelProvider, 'id' | 'isBuiltIn'>} provider - 提供商信息
+ * @returns {ModelProvider} 添加后的提供商对象
  */
 export const addProvider = (provider: Omit<ModelProvider, 'id' | 'isBuiltIn'>): ModelProvider => {
   const state = loadRegistry();
@@ -342,7 +419,13 @@ export const addProvider = (provider: Omit<ModelProvider, 'id' | 'isBuiltIn'>): 
 };
 
 /**
- * 更新提供商
+ * 更新提供商配置
+ * 
+ * 内置提供商只能修改 API Key，不能修改基础配置。
+ * 
+ * @param {string} id - 提供商ID
+ * @param {Partial<ModelProvider>} updates - 更新内容
+ * @returns {boolean} 是否更新成功
  */
 export const updateProvider = (id: string, updates: Partial<ModelProvider>): boolean => {
   const state = loadRegistry();
@@ -363,6 +446,11 @@ export const updateProvider = (id: string, updates: Partial<ModelProvider>): boo
 
 /**
  * 删除提供商
+ * 
+ * 不能删除内置提供商。删除提供商时会同时删除其所有模型。
+ * 
+ * @param {string} id - 提供商ID
+ * @returns {boolean} 是否删除成功
  */
 export const removeProvider = (id: string): boolean => {
   const state = loadRegistry();
@@ -384,7 +472,10 @@ export const removeProvider = (id: string): boolean => {
 // ============================================
 
 /**
- * 获取所有模型
+ * 获取所有模型列表
+ * 
+ * @param {ModelType} [type] - 按类型筛选
+ * @returns {ModelDefinition[]} 模型数组
  */
 export const getModels = (type?: ModelType): ModelDefinition[] => {
   const state = loadRegistry();
@@ -473,6 +564,9 @@ export const getModelById = (id: string): ModelDefinition | undefined => {
 
 /**
  * 获取当前激活的模型
+ * 
+ * @param {ModelType} type - 模型类型
+ * @returns {ModelDefinition|undefined} 激活的模型定义
  */
 export const getActiveModel = (type: ModelType): ModelDefinition | undefined => {
   const state = loadRegistry();
@@ -510,6 +604,10 @@ export const getActiveAudioModel = (): AudioModelDefinition | undefined => {
 
 /**
  * 设置激活的模型
+ * 
+ * @param {ModelType} type - 模型类型
+ * @param {string} modelId - 模型ID
+ * @returns {boolean} 是否设置成功
  */
 export const setActiveModel = (type: ModelType, modelId: string): boolean => {
   const model = getModelById(modelId);
@@ -523,7 +621,12 @@ export const setActiveModel = (type: ModelType, modelId: string): boolean => {
 
 /**
  * 注册新模型
- * @param model - 模型定义（可包含自定义 id，不包含 isBuiltIn）
+ * 
+ * 自动生成唯一ID，支持自定义ID。若提供的ID已存在则抛出错误。
+ * 
+ * @param {Omit<ModelDefinition, 'id' | 'isBuiltIn'> & { id?: string }} model - 模型定义
+ * @returns {ModelDefinition} 注册后的模型
+ * @throws {Error} 模型ID已存在时抛出
  */
 export const registerModel = (model: Omit<ModelDefinition, 'id' | 'isBuiltIn'> & { id?: string }): ModelDefinition => {
   const state = loadRegistry();
@@ -558,7 +661,13 @@ export const registerModel = (model: Omit<ModelDefinition, 'id' | 'isBuiltIn'> &
 };
 
 /**
- * 更新模型
+ * 更新模型配置
+ * 
+ * 内置模型仅支持修改：isEnabled、params、apiKey
+ * 
+ * @param {string} id - 模型ID
+ * @param {Partial<ModelDefinition>} updates - 更新内容
+ * @returns {boolean} 是否更新成功
  */
 export const updateModel = (id: string, updates: Partial<ModelDefinition>): boolean => {
   const state = loadRegistry();
@@ -587,6 +696,11 @@ export const updateModel = (id: string, updates: Partial<ModelDefinition>): bool
 
 /**
  * 删除模型
+ * 
+ * 不能删除内置模型。删除当前激活模型时会自动切换到同类型的其他启用模型。
+ * 
+ * @param {string} id - 模型ID
+ * @returns {boolean} 是否删除成功
  */
 export const removeModel = (id: string): boolean => {
   const state = loadRegistry();
@@ -610,6 +724,10 @@ export const removeModel = (id: string): boolean => {
 
 /**
  * 启用/禁用模型
+ * 
+ * @param {string} id - 模型ID
+ * @param {boolean} enabled - 是否启用
+ * @returns {boolean} 是否操作成功
  */
 export const toggleModelEnabled = (id: string, enabled: boolean): boolean => {
   return updateModel(id, { isEnabled: enabled });
@@ -621,6 +739,8 @@ export const toggleModelEnabled = (id: string, enabled: boolean): boolean => {
 
 /**
  * 获取全局 API Key
+ * 
+ * @returns {string|undefined} 全局API Key或undefined
  */
 export const getGlobalApiKey = (): string | undefined => {
   return loadRegistry().globalApiKey || localStorage.getItem(API_KEY_STORAGE_KEY) || undefined;
@@ -628,6 +748,10 @@ export const getGlobalApiKey = (): string | undefined => {
 
 /**
  * 设置全局 API Key
+ * 
+ * 同时更新 localStorage 和注册表状态。
+ * 
+ * @param {string} apiKey - API Key值
  */
 export const setGlobalApiKey = (apiKey: string): void => {
   const state = loadRegistry();
@@ -638,7 +762,11 @@ export const setGlobalApiKey = (apiKey: string): void => {
 
 /**
  * 获取模型对应的 API Key
+ * 
  * 优先级：模型专属 Key > 提供商 Key > 全局 Key
+ * 
+ * @param {string} modelId - 模型ID
+ * @returns {string|undefined} API Key或undefined
  */
 export const getApiKeyForModel = (modelId: string): string | undefined => {
   const model = getModelById(modelId);
@@ -661,6 +789,11 @@ export const getApiKeyForModel = (modelId: string): string | undefined => {
 
 /**
  * 获取模型对应的 API 基础 URL
+ * 
+ * 从模型所属提供商获取 baseUrl，默认为第一个内置提供商。
+ * 
+ * @param {string} modelId - 模型ID
+ * @returns {string} API Base URL
  */
 export const getApiBaseUrlForModel = (modelId: string): string => {
   const model = getModelById(modelId);
@@ -677,13 +810,20 @@ export const getApiBaseUrlForModel = (modelId: string): string => {
 
 /**
  * 获取激活模型的完整配置
+ * 
+ * @returns {ActiveModels} 各类型激活模型ID映射
  */
 export const getActiveModelsConfig = (): ActiveModels => {
   return loadRegistry().activeModels;
 };
 
 /**
- * 检查模型是否可用（已启用且有 API Key）
+ * 检查模型是否可用
+ * 
+ * 模型必须已启用且配置了 API Key。
+ * 
+ * @param {string} modelId - 模型ID
+ * @returns {boolean} 是否可用
  */
 export const isModelAvailable = (modelId: string): boolean => {
   const model = getModelById(modelId);

@@ -1,9 +1,36 @@
+/**
+ * @fileoverview Dashboard 组件 - 项目列表与资产管理
+ * @module components/Dashboard
+ * @author AI Director Team
+ * 
+ * @description
+ * 项目列表主页面，提供：
+ * 1. 系列项目/剧集列表展示与管理
+ * 2. 资产库浏览与搜索
+ * 3. 项目导入导出功能
+ * 4. 主题切换、帮助入口
+ * 5. 设置面板（模型配置等）
+ * 
+ * @features
+ * - 响应式设计，支持移动端
+ * - 项目卡片展示（标题、日期、统计）
+ * - 资产库筛选（角色/场景/道具）
+ * - 数据备份导入导出
+ * 
+ * @dependencies
+ * - storageService: 项目CRUD操作
+ * - useBackupTransfer: 备份传输Hook
+ * - useTheme: 主题管理
+ * - useMobileDetect: 移动端检测
+ */
+
 import React, { useEffect, useState } from 'react';
 import { Plus, Trash2, Loader2, Folder, ChevronRight, Calendar, AlertTriangle, X, HelpCircle, Cpu, Archive, Search, Users, MapPin, Package, Database, Settings, Sun, Moon, Film, ExternalLink, User } from 'lucide-react';
 import { SeriesProject, AssetLibraryItem, Character, Scene, Prop, ProjectState } from '../types';
 import { getAllSeriesProjects, createNewSeriesProject, saveSeriesProject, deleteSeriesProject, createNewSeries, saveSeries, createNewEpisode, saveEpisode, getAllAssetLibraryItems, deleteAssetFromLibrary, exportIndexedDBData } from '../services/storageService';
 import { useAlert } from './GlobalAlert';
 import { useTheme } from '../contexts/ThemeContext';
+import { useMobileDetect } from '../hooks/useMobileDetect';
 import { useNavigate } from 'react-router-dom';
 import qrCodeImg from '../images/qrcode.jpg';
 import wxQrImg from '../images/wx.jpg';
@@ -22,6 +49,7 @@ interface Props {
 
 const Dashboard: React.FC<Props> = ({ onOpenProject, onShowOnboarding, onShowModelConfig }) => {
   const { showAlert } = useAlert();
+  const isMobile = useMobileDetect();
   const { theme, toggleTheme } = useTheme();
   const navigate = useNavigate();
   const [projects, setProjects] = useState<SeriesProject[]>([]);
@@ -174,9 +202,9 @@ const Dashboard: React.FC<Props> = ({ onOpenProject, onShowOnboarding, onShowMod
   });
 
   return (
-    <div className="min-h-screen bg-[var(--bg-base)] text-[var(--text-secondary)] p-8 md:p-12 font-sans selection:bg-[var(--selection-bg)]">
+    <div className={`min-h-screen bg-[var(--bg-base)] text-[var(--text-secondary)] font-sans selection:bg-[var(--selection-bg)] ${isMobile ? 'p-4' : 'p-8 md:p-12'}`}>
       <div className="max-w-7xl mx-auto">
-        <header className="mb-16 border-b border-[var(--border-subtle)] pb-8 flex items-end justify-between">
+        <header className={`mb-8 md:mb-16 border-b border-[var(--border-subtle)] pb-8 flex flex-col md:flex-row md:items-end md:justify-between gap-8`}>
           <div>
             <h1 className="text-3xl font-light text-[var(--text-primary)] tracking-tight mb-2 flex items-center gap-3">
               项目库
@@ -267,7 +295,7 @@ const Dashboard: React.FC<Props> = ({ onOpenProject, onShowOnboarding, onShowMod
             <Loader2 className="w-6 h-6 text-[var(--text-muted)] animate-spin" />
           </div>
         ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6">
+          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4 md:gap-6">
             
             {/* Create New Card */}
             <div 
@@ -532,7 +560,7 @@ const Dashboard: React.FC<Props> = ({ onOpenProject, onShowOnboarding, onShowMod
                 暂无资产。可在项目的“角色与场景”中加入资产库。
               </div>
             ) : (
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6">
+              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4 md:gap-6">
                 {filteredLibraryItems.map((item) => {
                   const preview =
                     item.type === 'character'

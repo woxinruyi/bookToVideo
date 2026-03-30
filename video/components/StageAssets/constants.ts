@@ -2,8 +2,8 @@
 export const STYLES = {
   // 容器样式
   mainContainer: "flex flex-col h-full bg-[var(--bg-secondary)] relative overflow-hidden",
-  header: "h-16 border-b border-[var(--border-primary)] bg-[var(--bg-elevated)] px-6 flex items-center justify-between shrink-0",
-  content: "flex-1 overflow-y-auto p-8 space-y-12",
+  header: "h-16 border-b border-[var(--border-primary)] bg-[var(--bg-elevated)] px-6 flex items-center justify-between shrink-0 mobile-header",
+  content: "flex-1 overflow-y-auto p-4 md:p-8 space-y-12",
   
   // 卡片样式
   card: "bg-[var(--bg-surface)] border border-[var(--border-primary)] rounded-xl overflow-hidden flex flex-col group hover:border-[var(--border-secondary)] transition-all hover:shadow-lg",

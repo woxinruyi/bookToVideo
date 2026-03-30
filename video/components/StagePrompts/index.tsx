@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { Search, Film, Users, MapPin, Package, SlidersHorizontal, X } from 'lucide-react';
 import { ProjectState, PromptVersion } from '../../types';
+import { useMobileDetect } from '../../hooks/useMobileDetect';
 import { PromptCategory, EditingPrompt } from './constants';
 import { 
   savePromptEdit, 
@@ -41,6 +42,7 @@ const CATEGORY_LABELS: Record<PromptCategory, string> = {
 };
 
 const StagePrompts: React.FC<Props> = ({ project, updateProject }) => {
+  const isMobile = useMobileDetect();
   const [searchQuery, setSearchQuery] = useState('');
   const [category, setCategory] = useState<PromptCategory>('all');
   const [editingPrompt, setEditingPrompt] = useState<EditingPrompt>(null);
@@ -224,28 +226,28 @@ const StagePrompts: React.FC<Props> = ({ project, updateProject }) => {
     <div className="h-full bg-[var(--bg-secondary)] flex flex-col">
       {/* Header */}
       <div className="border-b border-[var(--border-primary)] bg-[var(--bg-base)]/85 backdrop-blur-sm sticky top-0 z-10">
-        <div className="max-w-7xl mx-auto px-6 py-6 space-y-5">
-          <div className="flex flex-wrap items-start justify-between gap-4">
+        <div className={`max-w-7xl mx-auto ${isMobile ? 'px-4 py-3 space-y-3' : 'px-6 py-6 space-y-5'}`}>
+          <div className={`flex flex-wrap items-start justify-between gap-4 ${isMobile ? 'flex-col' : ''}`}>
             <div>
-              <h1 className="text-2xl font-bold text-[var(--text-primary)] mb-1">提示词管理</h1>
-              <p className="text-sm text-[var(--text-tertiary)]">集中查看、检索并编辑角色/场景/道具/关键帧的提示词</p>
+              <h1 className={`font-bold text-[var(--text-primary)] mb-1 ${isMobile ? 'text-lg' : 'text-2xl'}`}>提示词管理</h1>
+              <p className={`text-[var(--text-tertiary)] ${isMobile ? 'text-xs' : 'text-sm'}`}>集中查看、检索并编辑角色/场景/道具/关键帧的提示词</p>
             </div>
-            <div className="flex flex-wrap gap-2">
-              <span className="text-xs px-3 py-1.5 rounded-full bg-[var(--bg-elevated)] border border-[var(--border-primary)] text-[var(--text-secondary)] font-mono">
+            <div className={`flex flex-wrap gap-2 ${isMobile ? 'w-full justify-start' : ''}`}>
+              <span className={`px-3 py-1.5 rounded-full bg-[var(--bg-elevated)] border border-[var(--border-primary)] text-[var(--text-secondary)] font-mono ${isMobile ? 'text-[10px]' : 'text-xs'}`}>
                 总条目 {totalItems}
               </span>
-              <span className="text-xs px-3 py-1.5 rounded-full bg-[var(--accent-bg)] border border-[var(--accent-border)] text-[var(--accent-text)] font-mono">
+              <span className={`px-3 py-1.5 rounded-full bg-[var(--accent-bg)] border border-[var(--accent-border)] text-[var(--accent-text)] font-mono ${isMobile ? 'text-[10px]' : 'text-xs'}`}>
                 当前结果 {visibleItems}
               </span>
               {editingPrompt && (
-                <span className="text-xs px-3 py-1.5 rounded-full bg-[var(--warning-bg)] border border-[var(--warning-border)] text-[var(--warning-text)]">
+                <span className={`px-3 py-1.5 rounded-full bg-[var(--warning-bg)] border border-[var(--warning-border)] text-[var(--warning-text)] ${isMobile ? 'text-[10px]' : 'text-xs'}`}>
                   正在编辑：{editingCategoryLabel}
                 </span>
               )}
             </div>
           </div>
 
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+          <div className={`grid gap-3 ${isMobile ? 'grid-cols-2' : 'grid-cols-2 lg:grid-cols-4'}`}>
             {sectionSummary.map((item) => {
               const isActive = category === 'all' || category === item.category;
               return (
@@ -253,17 +255,19 @@ const StagePrompts: React.FC<Props> = ({ project, updateProject }) => {
                   key={item.key}
                   type="button"
                   onClick={() => setCategory(item.category)}
-                  className={`text-left rounded-xl border p-3 transition-all ${
+                  className={`text-left rounded-xl border transition-all ${
+                    isMobile ? 'p-2' : 'p-3'
+                  } ${
                     isActive
                       ? 'bg-[var(--accent-bg)] border-[var(--accent-border)]'
                       : 'bg-[var(--bg-elevated)] border-[var(--border-primary)] hover:border-[var(--border-secondary)]'
                   }`}
                 >
-                  <div className="flex items-center gap-2 text-[var(--text-secondary)] mb-1">
+                  <div className={`flex items-center gap-2 text-[var(--text-secondary)] mb-1 ${isMobile ? '' : ''}`}>
                     {item.icon}
-                    <span className="text-sm font-semibold">{item.label}</span>
+                    <span className={`font-semibold ${isMobile ? 'text-xs' : 'text-sm'}`}>{item.label}</span>
                   </div>
-                  <div className="text-xs font-mono text-[var(--text-tertiary)]">
+                  <div className={`font-mono text-[var(--text-tertiary)] ${isMobile ? 'text-[10px]' : 'text-xs'}`}>
                     {item.filtered} / {item.total}
                   </div>
                 </button>
@@ -272,15 +276,17 @@ const StagePrompts: React.FC<Props> = ({ project, updateProject }) => {
           </div>
 
           {/* Search and Filter */}
-          <div className="flex flex-col xl:flex-row xl:items-center gap-3">
-            <div className="relative flex-1 min-w-[240px]">
-              <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-[var(--text-tertiary)]" />
+          <div className={`flex flex-col xl:flex-row xl:items-center gap-3 ${isMobile ? 'space-y-2' : ''}`}>
+            <div className={`relative flex-1 ${isMobile ? 'min-w-0 w-full' : 'min-w-[240px]'}`}>
+              <Search className={`absolute left-3 top-1/2 -translate-y-1/2 text-[var(--text-tertiary)] ${isMobile ? 'w-3 h-3' : 'w-4 h-4'}`} />
               <input
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="搜索提示词、角色、场景、动作..."
-                className="w-full bg-[var(--bg-elevated)] border border-[var(--border-primary)] text-[var(--text-primary)] pl-10 pr-10 py-2 rounded-lg text-sm focus:border-[var(--accent)] focus:outline-none"
+                placeholder={isMobile ? "搜索提示词..." : "搜索提示词、角色、场景、动作..."}
+                className={`w-full bg-[var(--bg-elevated)] border border-[var(--border-primary)] text-[var(--text-primary)] rounded-lg focus:border-[var(--accent)] focus:outline-none ${
+                  isMobile ? 'pl-8 pr-8 py-1.5 text-xs' : 'pl-10 pr-10 py-2 text-sm'
+                }`}
               />
               {searchQuery && (
                 <button
@@ -289,18 +295,20 @@ const StagePrompts: React.FC<Props> = ({ project, updateProject }) => {
                   className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[var(--text-muted)] hover:text-[var(--text-secondary)]"
                   title="清空搜索"
                 >
-                  <X className="w-4 h-4" />
+                  <X className={isMobile ? 'w-3 h-3' : 'w-4 h-4'} />
                 </button>
               )}
             </div>
 
-            <div className="flex flex-wrap gap-2">
+            <div className={`flex flex-wrap gap-2 ${isMobile ? 'w-full' : ''}`}>
               {categoryOptions.map((option) => (
                 <button
                   key={option}
                   type="button"
                   onClick={() => setCategory(option)}
-                  className={`text-xs px-3 py-1.5 rounded-full border transition-colors ${
+                  className={`rounded-full border transition-colors ${
+                    isMobile ? 'text-[10px] px-2 py-1' : 'text-xs px-3 py-1.5'
+                  } ${
                     category === option
                       ? 'bg-[var(--accent)] border-[var(--accent)] text-[var(--accent-on)]'
                       : 'bg-[var(--bg-elevated)] border-[var(--border-primary)] text-[var(--text-secondary)] hover:border-[var(--accent-border)]'
@@ -311,18 +319,22 @@ const StagePrompts: React.FC<Props> = ({ project, updateProject }) => {
               ))}
             </div>
 
-            <div className="flex items-center gap-2 xl:ml-auto">
+            <div className={`flex items-center gap-2 ${isMobile ? 'w-full justify-start xl:ml-0' : 'xl:ml-auto'}`}>
               <button
                 type="button"
                 onClick={() => setAllSectionsExpanded(true)}
-                className="text-xs px-3 py-1.5 rounded-md bg-[var(--bg-elevated)] border border-[var(--border-primary)] text-[var(--text-secondary)] hover:border-[var(--border-secondary)]"
+                className={`rounded-md bg-[var(--bg-elevated)] border border-[var(--border-primary)] text-[var(--text-secondary)] hover:border-[var(--border-secondary)] ${
+                  isMobile ? 'text-[10px] px-2 py-1' : 'text-xs px-3 py-1.5'
+                }`}
               >
                 全部展开
               </button>
               <button
                 type="button"
                 onClick={() => setAllSectionsExpanded(false)}
-                className="text-xs px-3 py-1.5 rounded-md bg-[var(--bg-elevated)] border border-[var(--border-primary)] text-[var(--text-secondary)] hover:border-[var(--border-secondary)]"
+                className={`rounded-md bg-[var(--bg-elevated)] border border-[var(--border-primary)] text-[var(--text-secondary)] hover:border-[var(--border-secondary)] ${
+                  isMobile ? 'text-[10px] px-2 py-1' : 'text-xs px-3 py-1.5'
+                }`}
               >
                 全部收起
               </button>
@@ -333,7 +345,7 @@ const StagePrompts: React.FC<Props> = ({ project, updateProject }) => {
 
       {/* Content */}
       <div className="flex-1 overflow-y-auto">
-        <div className="p-6 max-w-7xl mx-auto space-y-6">
+        <div className={`max-w-7xl mx-auto space-y-6 ${isMobile ? 'p-3' : 'p-6'}`}>
           {(category === 'all' || category === 'templates') && (
             <TemplateSection
               templateConfig={templateConfig}
